@@ -130,7 +130,7 @@ def main():
 
         print(f"Nova: {reply}\n")
         reply = reply.replace('*',"")
-        tts.speak(reply,speaker_id=650)
+        tts.speak(reply,speaker_id=850)
 
 
 if __name__ == "__main__":
