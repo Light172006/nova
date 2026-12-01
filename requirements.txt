@@ -1,25 +1,17 @@
 # Core
 numpy
+python-dotenv
+# Windows lacks a system IANA timezone database, so zoneinfo needs tzdata
+tzdata
 chromadb
 sentence-transformers
-
-# Voice
 faster-whisper
 sounddevice
-# SynthesisConfig and synthesize_wav require piper-tts >= 1.3.0
 piper-tts>=1.3.0
-
-# Local inference
-# Install the CUDA build of torch separately from https://pytorch.org/get-started/locally/
-# if running local GPU inference (pip's default may install the CPU build).
 torch
-# dtype= in from_pretrained() requires transformers >= 4.56.0
 transformers>=4.56.0
-# Required by transformers for device_map="auto" and 4-bit quantization
 accelerate
 bitsandbytes
-
-# LangChain (orchestration, memory, local & API model integrations)
 langchain
 langchain-core
 langchain-community
@@ -31,4 +23,10 @@ langchain-chroma
 langchain-openai
 langchain-anthropic
 langchain-google-genai
+langchain-groq
 langchain-ollama
+
+# Web agent
+tavily-python
+httpx
+trafilatura
