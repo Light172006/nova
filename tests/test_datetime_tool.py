@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfoNotFoundError
 
-from agents.web import tools as web_tools
+from agents.web.tools import datetime_tool as web_tools
 from agents.web.tools import get_current_datetime_str, get_datetime
 
 _WEEKDAYS = (

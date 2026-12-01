@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from agents.web import tools as web_tools
+from agents.web.tools import search as web_tools
 from agents.web.tools import (
     TavilyInvalidAPIKeyError,
     TavilyUsageLimitExceededError,

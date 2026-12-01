@@ -1,6 +1,7 @@
 # Core
 numpy
 python-dotenv
+pydantic
 # Windows lacks a system IANA timezone database, so zoneinfo needs tzdata
 tzdata
 chromadb
