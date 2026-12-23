@@ -1,0 +1,41 @@
+import argparse
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+
+from .chat import ChatSession
+from .models import ModelManager
+from .settings import load_settings
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Nova local text chat")
+    parser.add_argument("--config", type=Path, help="YAML settings file")
+    parser.add_argument("--text", action="store_true", help="start in text mode (default)")
+    args = parser.parse_args()
+    try:
+        settings = load_settings(args.config)
+        session = ChatSession(ModelManager(settings))
+    except ValidationError as exc:
+        parser.error(str(exc.errors(include_input=False, include_url=False)))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        parser.error(f"Cannot read config or persona ({type(exc).__name__}). Check paths and YAML.")
+    print(f"Nova | local text | {settings.local_model} | /reset or /exit")
+    while True:
+        try:
+            text = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text.lower() in {"exit", "quit", "/exit"}:
+            break
+        if text.lower() in {"reset", "/reset"}:
+            session.reset()
+            print("Session cleared.")
+        elif text:
+            reply = session.respond(text)
+            print("Nova:" if reply.status == "success" else "Error:", reply.result)
+
+
+if __name__ == "__main__":
+    main()

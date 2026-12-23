@@ -1,0 +1,5 @@
+-r requirements-core.txt
+torch
+transformers>=4.56,<5
+accelerate
+bitsandbytes

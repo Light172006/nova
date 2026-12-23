@@ -1,3 +1,4 @@
+from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 from voice.stt import STT
@@ -82,8 +83,8 @@ def main():
 
     # This dict is the "context window" for the whole session.
     # Everything that's been said, in order, lives here.
-    with open('D:\\Nova\\agents\\chat\\persona_prompt_v2.txt' , 'r') as f:
-        system_input = f.read()
+    prompt_path = Path(__file__).resolve().parents[1] / "agents/chat/persona_prompt_v2.txt"
+    system_input = prompt_path.read_text(encoding="utf-8")
 
     context_window = {"history": []}
     context_window["history"].append({"role": "user", "content": system_input})
