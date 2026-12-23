@@ -74,3 +74,11 @@ def test_embedding_uses_local_minilm(monkeypatch):
     calls = mock_ollama(monkeypatch, LOCAL, httpx.Response(200, json={"embeddings": [[0.5]]}))
     assert ollama.embed("hello") == [0.5]
     assert calls[1] == ("http://127.0.0.1:11434/api/embed", {"model": "all-minilm", "input": "hello"})
+
+
+@pytest.mark.parametrize("output,expected", [(" 2 ", 2), ("0", 0), ("3", 0), ("a guessed fact", 0)])
+def test_source_selection_is_constrained(monkeypatch, output, expected):
+    calls = mock_ollama(monkeypatch, LOCAL, httpx.Response(200, json={"message": {"content": output}}))
+    assert ModelManager(Settings()).chat.select_source("records", 2) == expected
+    assert calls[1][1]["format"] == {"type": "integer", "enum": [0, 1, 2]}
+    assert calls[1][1]["options"]["temperature"] == 0

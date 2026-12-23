@@ -1,4 +1,4 @@
-from typing import Generic, Literal, Protocol, TypeVar, TypedDict
+from typing import Generic, Literal, Protocol, TypedDict, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -10,6 +10,7 @@ class Message(TypedDict):
 
 class ChatModel(Protocol):
     def generate(self, messages: list[Message]) -> str: ...
+    def select_source(self, prompt: str, count: int) -> int: ...
 
 
 Result = TypeVar("Result")

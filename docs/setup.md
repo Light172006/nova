@@ -68,7 +68,7 @@ Try “My favorite tea is jasmine.” Exit with `/exit`, launch again with `--me
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `memory_enabled` | `false` | Enable both reads and writes for text and voice. CLI flags override this for one run |
-| `memory_top_k` | `4` | Maximum number of semantic matches to consider |
+| `memory_top_k` | `4` | Maximum number of ranked sources in the recall prompt |
 | `memory_max_distance` | `0.55` | Semantic search cutoff. Direct facts bypass this filter |
 
 Nova saves raw text and vectors in `memory/conversational_store/` under the repository root. This Git-ignored directory has no application-level encryption or automatic expiry. Protect it like a private transcript. The current `chat_history_ollama_minilm` collection is separate from legacy `chat_history` vectors, which require re-embedding to reuse.
@@ -76,6 +76,22 @@ Nova saves raw text and vectors in `memory/conversational_store/` under the repo
 `/reset` starts a fresh session. Prior exchanges can still be recalled. Use `python -m nova --no-memory` for a session with no persistent reads or writes. To retire a store, close Nova and move the directory to a private backup location. The next memory-enabled session starts with an empty store. This moves all collections, including legacy data.
 
 If Chroma cannot open, Nova warns and continues in session-only mode. If embedding, retrieval or saving fails, the current reply remains available. Check `ollama list` for `all-minilm` and verify directory permissions. Web research does not use this store.
+
+### Diagnosing a missed memory
+
+Run `python -m nova --memory --debug-memory` and ask the question again. The extra lines report counts and decisions. Your normal terminal transcript still contains your messages and replies. Share only the lines prefixed with `[memory]` for debugging.
+
+| Diagnostic | Interpretation |
+| --- | --- |
+| `saved=True` | The last exchange was written to Chroma |
+| `history` | Nova recognized a personal history question. `saved_statements` counts eligible past statements, excluding questions and the current session |
+| `vector_hits=0` | No vector results passed the cutoff. Personal history can still match the wording of a saved statement |
+| `candidates` and `in_budget` | Number of ranked statements and how many fit into the selection prompt |
+| `prior_topic=True` | The previous selected source is available to resolve a follow-up |
+| `selected source` | Nova quoted a user statement from the numbered candidates |
+| `direct fact` or `chat` | Nova used a profile lookup or regular chat instead of historical source selection |
+
+For a restart check, describe an event and your contribution in two statements. Exit, restart with memory on, ask about the event, then ask about your contribution. Try a detail you never gave. Nova should ask for clarification when it cannot verify the answer. The history lookup understands common English constructions. It may miss unusual wording, questions embedded in longer messages or details mentioned only by the assistant.
 
 ## Optional web research
 
