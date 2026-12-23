@@ -15,6 +15,6 @@ The first release aims to connect local conversation, optional research and voic
 | 8 · Coding | Workspace-scoped integration | Preview a diff, require approval and verify applied changes |
 | 9 · Evaluation | Compare models, latency and interruption handling | Measure quality, peak VRAM and response time before adding complexity |
 
-**Current checkpoint** — Phases 0 and 1 have automated coverage. Windows CUDA generation, audio and live research remain manual checks. The [setup guide](setup.md) describes them.
+**Current checkpoint** — Phases 0 and 1 have automated coverage. Windows Ollama acceleration, audio and live research remain manual checks. The [setup guide](setup.md) describes them.
 
 **v0.1 release check** — After Phase 4, run a local conversation with cached assets and network access disabled. Restart and verify recall. Enable research explicitly, ask a current question, inspect the sources, then simulate a provider outage and confirm local chat still works.

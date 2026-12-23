@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict
 
 
 class Message(TypedDict):
-    role: Literal["user", "assistant"]
+    role: Literal["system", "user", "assistant"]
     content: str
 
 

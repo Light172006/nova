@@ -17,3 +17,11 @@ Verdict: it feels forced
 ## persona_prompt_v2
 Adjusted to a professional-assistant tone, with more defined style and behavior.
 Verdict: now the tone feels natural
+## Repeating the experiments
+
+The observations above are historical. Run these from the repository root with the current Ollama model. Use the same model and questions across runs.
+
+- `python -m experiments.01_gemma2B_base` starts text chat without a persona.
+- `python -m experiments.02_persona_prompt_v1` uses the first persona.
+- `python -m nova` uses v2 in text mode.
+- `python -m experiments.03_persona_prompt_v2` uses v2 with the optional voice stack.

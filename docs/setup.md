@@ -16,21 +16,36 @@ If script activation is restricted, use `.\.venv\Scripts\python.exe` in place of
 
 ## Local replies
 
-1. Install the Windows CUDA build of PyTorch using the [official selector](https://pytorch.org/get-started/locally/). Run its pip command inside the same environment. The current NF4 adapter requires CUDA. The development target is an RTX 4050 with 6 GB VRAM.
-2. Request access to [Gemma 2 2B IT](https://huggingface.co/google/gemma-2-2b-it) and accept the model terms. Create a read token for that account.
-3. Install the local stack and create private files if missing.
+1. Install [Ollama for Windows](https://ollama.com/download/windows) and open it. If the shell above is still running, type `/exit`.
+2. In PowerShell, download the default model once and start Nova.
 
 ```powershell
-python -m pip install -r requirements-local.txt
-python -c "import torch; print(torch.cuda.is_available())"
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-if (!(Test-Path config/config.yaml)) { Copy-Item config/config.example.yaml config/config.yaml }
+ollama pull gemma2:2b
+ollama list
+python -m nova
 ```
 
-4. Check that the CUDA command prints `True`. Set `HF_TOKEN` in `.env` and temporarily set `allow_downloads: true` in `config/config.yaml`. Launch `python -m nova` and ask “Give me three names for a Python project.” Allow time for the first download.
-5. Exit, set `allow_downloads: false` and relaunch to verify the cache. A local model directory also works as `local_model` if it supports the same chat template and quantization.
+Ask “What is two plus two?” The first response can take longer while Ollama loads the model. Ollama manages acceleration and can run on CPU. Check `ollama ps` in another terminal to see the active model and processor.
 
-The CLI accepts `--config path/to/settings.yaml`. An explicit file must exist. Missing default config uses built-in settings. YAML fields are validated and unknown keys are rejected. Existing environment variables take precedence over the root `.env`. Restart after editing. Use `max_new_tokens` (1–2048) to limit reply length. Long sessions still grow the input prompt. Use `/reset` if context or GPU memory runs low.
+### Upgrading an existing checkout
+
+Run `python -m pip install -r requirements-core.txt` in the existing environment. No uninstall is needed. Nova maps the old `google/gemma-2-2b-it` default to `gemma2:2b` and ignores the retired `allow_downloads` key. It leaves private files untouched. You can remove that key and the old `HF_TOKEN` entry if unused elsewhere. If you configured a different checkpoint, replace it with an installed Ollama name.
+
+### Changing models
+
+```powershell
+if (!(Test-Path config/config.yaml)) { Copy-Item config/config.example.yaml config/config.yaml }
+ollama pull llama3.2:3b
+```
+
+Set `local_model: llama3.2:3b` in `config/config.yaml` or use another local chat model from `ollama list`. Restart Nova. The CLI also accepts `--config path/to/settings.yaml`. An explicit file must exist. Unknown fields are rejected. Use `max_new_tokens` (1–2048) to limit reply length.
+
+| Symptom | What to check |
+| --- | --- |
+| Cannot reach Ollama | Open the app or run `ollama serve` if the service is stopped. Nova uses `127.0.0.1:11434`. A port-in-use message may mean it is already running. |
+| Model unavailable | Match the name and tag in `ollama list` or run the suggested pull command. Nova never pulls models automatically. |
+| Hosted model rejected | Select a local model. To disable cloud features in Ollama itself, set `OLLAMA_NO_CLOUD=1` in its environment and restart Ollama. |
+| Timeout | Try `/reset`, check `ollama ps` and try a smaller model. |
 
 ## Optional web research
 
@@ -38,7 +53,7 @@ The CLI accepts `--config path/to/settings.yaml`. An explicit file must exist. M
 python -m pip install -r requirements-web.txt
 ```
 
-Create the private files as above. Set `GEMINI_API_KEY` and `TAVILY_API_KEY`. Choose a tool-capable `gemini_model` available to your account. Enable both `allow_cloud` and `allow_web` only if you agree to send requests externally.
+Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config.yaml` if missing. Existing environment variables take precedence over `.env`. Set `GEMINI_API_KEY` and `TAVILY_API_KEY`. Choose a tool-capable `gemini_model` available to your account. Enable both `allow_cloud` and `allow_web` only if you agree to send requests externally.
 
 Run `python -m agents.web.agent`. Ask “What changed in Python 3.13?” and inspect the JSON summary, citations and caveats. Type `exit` to stop. A disabled configuration stops before model creation. Search needs Tavily credentials. If the provider rejects the model, check its availability and your quota. The agent uses one configured model for research and any JSON repair.
 
@@ -48,7 +63,9 @@ Gemini receives the request and tool results. Tavily receives search terms. Wiki
 
 Complete local setup, then install `python -m pip install -r requirements.txt`. Place the [Piper LibriTTS high voice](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts/high) files `en_US-libritts-high.onnx` and `en_US-libritts-high.onnx.json` in `voice/models/`. Enable microphone access and select working default audio devices in Windows.
 
-Run `python -m agents.chat.agent`. Use `record` for one utterance, `reset` to reset chat or `exit` to quit. Whisper, Silero VAD and MiniLM may download assets independently of the local chat setting. Silero loads code through Torch Hub. Review the upstream source before running. The Chroma store at `memory/conversational_store/` is local and survives a session reset.
+Run `python -m agents.chat.agent`. Use `record` for one utterance, `reset` to reset chat or `exit` to quit. Faster Whisper can fetch speech weights from Hugging Face on first use and includes Silero voice detection. Piper uses separate voice files. Neither speech engine is required for text chat.
+
+For semantic recall, run `ollama pull all-minilm`. The prototype queries Ollama only when the collection contains records. The local store at `memory/conversational_store/` survives reset. The new `chat_history_ollama_minilm` collection keeps old vectors separate. Existing `chat_history` records are preserved but need re-embedding before they can be recalled. Chat loops do not yet write new turns.
 
 ## Tests
 
