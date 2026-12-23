@@ -266,3 +266,21 @@ def test_repair_provider_error_returns_failure_without_raising() -> None:
     assert resp.status == "error"
     assert resp.needs_followup is True
     assert resp.result.summary == "Could not produce a valid structured answer."
+
+
+def test_default_web_entry_point_respects_disabled_config(monkeypatch):
+    from nova.settings import Settings
+
+    monkeypatch.setattr("agents.web.agent.load_settings", Settings)
+    response = run_web_agent("private")
+    assert response.status == "error"
+    assert "allow_web" in response.result.summary
+
+
+def test_injected_agent_never_sends_repair_to_default_provider(monkeypatch):
+    class Fake:
+        def invoke(self, payload):
+            return {"messages": [AIMessage(content="bad output")]}
+
+    monkeypatch.setattr("agents.web.agent.load_settings", lambda: pytest.fail("unexpected provider"))
+    assert run_web_agent("private", agent=Fake()).status == "error"

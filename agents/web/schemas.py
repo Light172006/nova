@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 from typing import Literal
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
+from nova.contracts import AgentResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _UNVERIFIED_SOURCE_CAVEAT = "Some cited sources could not be verified and were removed."
@@ -147,15 +148,7 @@ class WebResult(BaseModel):
         return _truncate(value, 500, collapse_whitespace=False)
 
 
-class WebAgentResponse(BaseModel):
-    """Top-level Nova agent contract `{status, result, needs_followup}`."""
-
-    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
-
-    status: Literal["success", "partial", "error"]
-    result: WebResult
-    needs_followup: bool
-
+class WebAgentResponse(AgentResponse[WebResult]):
     @model_validator(mode="after")
     def _validate_status_requirements(self) -> WebAgentResponse:
         if not self.result.summary:

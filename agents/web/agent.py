@@ -5,31 +5,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelFallbackMiddleware
-from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import ValidationError
 
-try:
-    from agents.web.schemas import WebAgentResponse, extract_json_object, ground_sources
-    from agents.web.tools import fetch_page, get_datetime, web_search, wikipedia_lookup
-except ModuleNotFoundError:
-    from schemas import WebAgentResponse, extract_json_object, ground_sources
-    from tools import fetch_page, get_datetime, web_search, wikipedia_lookup
+from nova.models import ModelError, ModelManager
+from nova.settings import load_settings
+from .schemas import WebAgentResponse, extract_json_object, ground_sources
+from .tools import fetch_page, get_datetime, web_search, wikipedia_lookup
 
 logger = logging.getLogger("nova.web")
-
-load_dotenv()
-MODEL_NAME = "google_genai:gemini-3.1-flash-lite"
-FALLBACK_MODELS = [
-    "google_genai:gemini-3.5-flash-lite",   # Very fast, high-throughput lightweight model
-    "google_genai:gemini-3-flash-preview",  # Base Gemini 3 Flash speed
-    "google_genai:gemini-3.6-flash",        # Balanced speed and multimodal performance
-    "google_genai:gemini-3.8-flash",        # High-capability workhorse for agents and tools
-    "google_genai:gemini-4-hydrogen",       # Most capable free-tier model (slightly higher latency)
-]
 
 PROMPT_PATH = Path(__file__).with_name("persona_prompt.txt")
 _URL_IN_OUTPUT_RE = re.compile(r"https?://[^\s<>\"'|]+")
@@ -42,20 +27,12 @@ def load_system_prompt() -> str:
     return template.replace("{current_datetime}", current_dt)
 
 
-def _build_repair_model(model=MODEL_NAME):
-    primary = init_chat_model(model) if isinstance(model, str) else model
-    fallbacks = [init_chat_model(m) for m in FALLBACK_MODELS if m != model]
-    return primary.with_fallbacks(fallbacks) if fallbacks else primary
-
-
-def create_web_agent(model=MODEL_NAME):
-    primary = init_chat_model(model) if isinstance(model, str) else model
-    fallbacks = [init_chat_model(m) for m in FALLBACK_MODELS if m != model]
+def create_web_agent(models: ModelManager | None = None):
+    manager = models or ModelManager(load_settings())
     return create_agent(
-        model=primary,
+        model=manager.web,
         tools=[get_datetime, web_search, fetch_page, wikipedia_lookup],
         system_prompt=load_system_prompt(),
-        middleware=[ModelFallbackMiddleware(*fallbacks)],
     )
 
 
@@ -109,12 +86,17 @@ def run_web_agent(
 ) -> WebAgentResponse:
     """Run the web agent, perform at most one JSON repair, and ground cited sources."""
     # Callers serialize the returned WebAgentResponse with `.model_dump(mode="json")`.
-    active_agent = agent or create_web_agent()
-
     try:
-        state = active_agent.invoke({"messages": [{"role": "user", "content": query}]})
+        if agent is None:
+            manager = ModelManager(load_settings())
+            agent = create_web_agent(manager)
+            if repair_llm is None:
+                repair_llm = manager.web.invoke
+        state = agent.invoke({"messages": [{"role": "user", "content": query}]})
+    except ModelError as exc:
+        return WebAgentResponse.failure(str(exc))
     except Exception as exc:
-        logger.warning("Web agent invocation failed: %s", exc)
+        logger.warning("Web agent invocation failed: %s", type(exc).__name__)
         return WebAgentResponse.failure("Could not produce a valid structured answer.")
 
     messages = state.get("messages") or []
@@ -126,11 +108,7 @@ def run_web_agent(
         return ground_sources(parsed, seen_urls)
     except (ValidationError, ValueError) as exc:
         condensed_error = _format_validation_error(exc)
-        logger.warning(
-            "Web agent output failed validation (%s). Raw output: %s",
-            condensed_error,
-            raw_text[:2000],
-        )
+        logger.warning("Web agent output failed validation.")
 
     repair_messages = [
         SystemMessage(content=load_system_prompt()),
@@ -148,27 +126,28 @@ def run_web_agent(
         if repair_llm is not None:
             repaired_msg = repair_llm(repair_messages)
         else:
-            repaired_msg = _build_repair_model().invoke(repair_messages)
+            return WebAgentResponse.failure("Could not produce a valid structured answer.")
         repaired_text = _extract_message_text(repaired_msg)
     except Exception as exc:
-        logger.warning("Web agent repair call failed: %s", exc)
+        logger.warning("Web agent repair call failed: %s", type(exc).__name__)
         return WebAgentResponse.failure("Could not produce a valid structured answer.")
 
     try:
         parsed = parse_web_response(repaired_text)
         return ground_sources(parsed, seen_urls)
-    except (ValidationError, ValueError) as exc:
-        logger.warning(
-            "Web agent repair output failed validation (%s). Raw output: %s",
-            _format_validation_error(exc),
-            repaired_text[:2000],
-        )
+    except (ValidationError, ValueError):
+        logger.warning("Web agent repair output failed validation.")
         return WebAgentResponse.failure("Could not produce a valid structured answer.")
 
 
 def main() -> None:
-    agent = create_web_agent()
-    repair_model = _build_repair_model()
+    try:
+        manager = ModelManager(load_settings())
+        agent = create_web_agent(manager)
+    except ModelError as exc:
+        raise SystemExit(str(exc)) from exc
+    except Exception as exc:
+        raise SystemExit(f"Check web settings and dependencies ({type(exc).__name__}).") from exc
 
     while True:
         query = input("You: ").strip()
@@ -177,7 +156,7 @@ def main() -> None:
         if not query:
             continue
 
-        response = run_web_agent(query, agent=agent, repair_llm=repair_model.invoke)
+        response = run_web_agent(query, agent=agent, repair_llm=manager.web.invoke)
         print(response.model_dump_json())
 
 
