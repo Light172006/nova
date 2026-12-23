@@ -6,11 +6,12 @@ Nova is a personal assistant for one Windows PC. I’m building it to learn how 
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 
-## Try the text interface
+## Quick start on Windows
 
-From PowerShell with Python 3.11 or 3.12 and Git installed, run these commands.
+Install [Ollama](https://ollama.com/download/windows), open the app and run these commands in PowerShell with Git and Python 3.12 installed.
 
 ```powershell
+ollama pull gemma2:2b
 git clone https://github.com/Light172006/nova.git
 cd nova
 py -3.12 -m venv .venv
@@ -19,13 +20,13 @@ python -m pip install -r requirements-core.txt
 python -m nova
 ```
 
-Try `/reset` and `/exit`. This checks the shell without a GPU, microphone, API keys or model download. **Generating replies requires the [local model setup](docs/setup.md#local-replies)**, including CUDA-enabled PyTorch and access to Gemma 2 2B.
+Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. Ollama handles CPU and GPU selection. Text chat needs no API key, Hugging Face account, Python GPU packages or voice files. See [local setup](docs/setup.md#local-replies) for troubleshooting and model selection.
 
 ## What works today
 
 | Run from the repository root | What it does | Requirements |
 | --- | --- | --- |
-| `python -m nova --text` | Local chat with the v2 persona and in-session history | Core for startup, local stack for replies |
+| `python -m nova --text` | Local chat with the v2 persona and in-session history | Ollama with `gemma2:2b` by default |
 | `python -m agents.chat.agent` | Speaks replies with Piper. Type `record` to use Whisper. Retrieves existing Chroma memories | Full dependencies, audio hardware and voice files |
 | `python -m agents.web.agent` | Returns structured research with sources and caveats using Gemini, Tavily, page extraction and Wikipedia | Web dependencies, explicit permissions and keys |
 
@@ -33,9 +34,9 @@ The chat loops do not yet save new exchanges. The web agent reads public pages. 
 
 ## Privacy and configuration
 
-Defaults keep local chat on the machine and restrict model loading to cached files. Copy [the example](config/config.example.yaml) to `config/config.yaml` to change settings. Keep keys in `.env`. Both private files are ignored by Git.
+Nova sends chat to the local Ollama service on port 11434. Pull models explicitly with Ollama. Copy [the example](config/config.example.yaml) to `config/config.yaml` to change settings. Keep keys in `.env`. Both private files are ignored by Git.
 
-Web research sends queries and tool output to external services. It requires both `allow_cloud` and `allow_web`. Local inference never falls back to Gemini. Voice and memory dependencies can download their own assets. See [setup and data flows](docs/setup.md) before using them.
+Web research sends queries and tool output to external services. It requires both `allow_cloud` and `allow_web`. Local inference never falls back to Gemini. Optional speech tools need separate voice assets. See [setup and data flows](docs/setup.md) before using them.
 
 ## Building Nova
 

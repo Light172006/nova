@@ -17,9 +17,9 @@ Nova runs as one Python process per entry point. The current design shares setti
 
 ### Local request
 
-The text shell reads [settings](../nova/settings.py) and the persona without importing audio, vector storage or GPU libraries. The first message initializes the quantized Transformers model. Gemma receives alternating user and assistant messages beginning with the persona and greeting. Successful exchanges remain in memory until reset or exit. Failed generations leave history unchanged. The voice prototype supplies recalled text for the current generation only.
+The text shell reads [settings](../nova/settings.py) and the persona without importing audio, vector storage or GPU libraries. The [Ollama adapter](../nova/ollama.py) checks the installed model with `/api/show` before each request. It sends a system persona and conversation turns to `/api/chat` with streaming disabled. Reply length maps to `num_predict`. Successful turns remain in session memory. Failed calls leave history unchanged. Recalled context is transient.
 
-Embeddings and transcription use CPU to leave GPU memory available for inference. The 6 GB target motivates sharing one loaded local model across future roles. Each separate process loads its own copy, so avoid running both chat programs at once.
+Ollama owns the model lifecycle and device placement across processes. The voice prototype uses CPU transcription and Ollama’s `/api/embed` with `all-minilm` for semantic recall. Chroma stores explicit vectors in a separate collection to avoid mixing embedding providers.
 
 ### Web request
 
@@ -29,7 +29,7 @@ The status is `success`, `partial` or `error`. Consumers must preserve `needs_fo
 
 ### Privacy boundaries
 
-Local chat has no hosted fallback. The download flag controls Hugging Face model and tokenizer loading. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. The voice prototype has separate asset requirements. See [setup](setup.md).
+Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. The voice prototype has separate asset requirements. See [setup](setup.md).
 
 ## Target design
 

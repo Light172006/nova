@@ -1,0 +1,68 @@
+"""Local Ollama API. Do not follow redirects or inherit system HTTP proxies."""
+import httpx
+
+from .contracts import Message
+from .settings import Settings
+
+
+class ModelError(RuntimeError):
+    """Safe to display without exposing prompts or credentials."""
+
+
+def _post(path: str, model: str, **payload) -> dict:
+    try:
+        response = httpx.post(
+            f"http://127.0.0.1:11434/api/{path}",
+            json={"model": model, **payload},
+            trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+        )
+    except httpx.TimeoutException as exc:
+        raise ModelError("Ollama timed out. Try a smaller model or a shorter session.") from exc
+    except httpx.HTTPError as exc:
+        raise ModelError("Cannot reach Ollama on port 11434. Open Ollama or run ollama serve.") from exc
+    if response.status_code == 404:
+        raise ModelError(f"Model unavailable. Run ollama pull {model} and retry.")
+    if not response.is_success:
+        raise ModelError(f"Ollama returned HTTP {response.status_code}. Check ollama list and the server log.")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ModelError("Ollama returned invalid JSON. Check the service on port 11434.") from exc
+    if not isinstance(data, dict) or "error" in data:
+        raise ModelError("Unexpected Ollama response. Check the server log.")
+    return data
+
+
+def _check_local(model: str) -> None:
+    # Ollama can serve hosted models through the same loopback API.
+    info = _post("show", model)
+    if info.get("remote_host") or info.get("remote_model"):
+        raise ModelError("Select a locally installed Ollama model. Hosted models are disabled.")
+    if not info.get("details"):
+        raise ModelError("Could not verify the installed Ollama model. Check ollama list.")
+
+
+class LocalChat:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def generate(self, messages: list[Message]) -> str:
+        model = self.settings.local_model
+        _check_local(model)
+        data = _post(
+            "chat", model, messages=messages, stream=False,
+            options={"num_predict": self.settings.max_new_tokens, "temperature": 0.8, "top_p": 0.9},
+        )
+        message = data.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            raise ModelError("Ollama returned no chat message. Choose a chat model in config/config.yaml.")
+        return message["content"].strip()
+
+
+def embed(text: str) -> list[float]:
+    model = "all-minilm"
+    _check_local(model)
+    vectors = _post("embed", model, input=text).get("embeddings")
+    if not isinstance(vectors, list) or len(vectors) != 1 or not vectors[0]:
+        raise ModelError("Ollama returned no embedding.")
+    return vectors[0]

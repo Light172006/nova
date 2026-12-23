@@ -7,17 +7,15 @@ GREETING = "At your service sir."
 
 
 class ChatSession:
-    def __init__(self, models: ModelManager):
+    def __init__(self, models: ModelManager, persona=PERSONA):
         self.models = models
-        self.persona = PERSONA.read_text(encoding="utf-8")
+        self.persona = persona.read_text(encoding="utf-8") if persona else ""
         self.reset()
 
     def reset(self) -> None:
-        # Gemma's template expects alternating user and assistant turns.
-        self.history: list[Message] = [
-            {"role": "user", "content": self.persona},
-            {"role": "assistant", "content": GREETING},
-        ]
+        self.history: list[Message] = []
+        if self.persona:
+            self.history.append({"role": "system", "content": self.persona})
 
     def respond(self, text: str, *, recalled: str = "") -> AgentResponse[str]:
         prompt: Message = {"role": "user", "content": f"{recalled}\n{text}" if recalled else text}
@@ -29,7 +27,7 @@ class ChatSession:
             return AgentResponse[str](status="error", result=str(exc), needs_followup=True)
         except Exception:
             return AgentResponse[str](
-                status="error", result="Generation failed. Try /reset and check GPU memory.",
+                status="error", result="Generation failed. Check Ollama and try /reset.",
                 needs_followup=True,
             )
         self.history.extend([

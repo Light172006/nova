@@ -1,7 +1,7 @@
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
-import torch
+from faster_whisper.vad import get_speech_timestamps
 
 class STT:
     def __init__(self, model_size="base", device="cpu", compute_type="int8"):
@@ -9,12 +9,6 @@ class STT:
         # bump to "small" if accuracy is rough for your mic/accent, at ~2x latency cost
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
         self.sample_rate = 16000
-
-        # Silero VAD — tiny, CPU-only, decides when speech starts/stops
-        self.vad_model, self.vad_utils = torch.hub.load(
-            repo_or_dir="snakers4/silero-vad", model="silero_vad", trust_repo=True
-        )
-        (self.get_speech_timestamps, _, _, _, _) = self.vad_utils
 
     def record_until_silence(self, max_seconds=15, silence_ms=800):
         """
@@ -35,9 +29,7 @@ class STT:
             chunk = chunk.flatten()
             buffer.append(chunk)
 
-            speech_ts = self.get_speech_timestamps(
-                torch.from_numpy(chunk), self.vad_model, sampling_rate=self.sample_rate
-            )
+            speech_ts = get_speech_timestamps(chunk, sampling_rate=self.sample_rate)
             if len(speech_ts) == 0:
                 silence_chunks += 1
             else:

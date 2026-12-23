@@ -13,7 +13,7 @@ from nova.settings import ROOT, Settings, load_settings
 def test_example_matches_safe_defaults():
     config = load_settings(ROOT / "config/config.example.yaml")
     assert config == Settings()
-    assert not (config.allow_downloads or config.allow_web or config.allow_cloud)
+    assert not (config.allow_web or config.allow_cloud)
 
 
 @pytest.mark.parametrize("yaml", ["allow_cloud: 'false'", "allow_clouds: true", "max_new_tokens: 0"])
@@ -75,7 +75,7 @@ def test_local_session_reuses_model_and_keeps_recall_transient(monkeypatch):
     assert session.respond("hello", recalled="context").result == "reply"
     assert session.history[-2]["content"] == "hello"
     session.reset()
-    assert len(session.history) == 2
+    assert len(session.history) == 1
     assert session.respond("again").status == "success"
     assert calls == ["fake", "context\nhello", "again"]
 
@@ -89,4 +89,4 @@ def test_local_failure_does_not_fall_back_or_store_input(monkeypatch):
     session = ChatSession(ModelManager(Settings(allow_cloud=True, allow_web=True)))
     response = session.respond("private")
     assert response.status == "error" and "sensitive" not in response.result
-    assert len(session.history) == 2
+    assert len(session.history) == 1

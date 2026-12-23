@@ -1,7 +1,6 @@
 # Copy to config/config.yaml. Keep credentials in .env.
-local_model: google/gemma-2-2b-it
+local_model: gemma2:2b
 max_new_tokens: 200
-allow_downloads: false  # enable for first Hugging Face download only
 
 # Both permissions are required for the standalone web agent.
 allow_cloud: false

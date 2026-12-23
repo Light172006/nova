@@ -3,6 +3,5 @@ tzdata
 langchain>=1,<2
 langchain-google-genai>=4,<5
 tavily-python
-httpx
 requests
 trafilatura

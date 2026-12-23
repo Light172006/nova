@@ -4,24 +4,24 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from .chat import ChatSession
+from .chat import ChatSession, PERSONA
 from .models import ModelManager
 from .settings import load_settings
 
 
-def main() -> None:
+def main(persona: Path | None = PERSONA) -> None:
     parser = argparse.ArgumentParser(description="Nova local text chat")
     parser.add_argument("--config", type=Path, help="YAML settings file")
     parser.add_argument("--text", action="store_true", help="start in text mode (default)")
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
-        session = ChatSession(ModelManager(settings))
+        session = ChatSession(ModelManager(settings), persona=persona)
     except ValidationError as exc:
         parser.error(str(exc.errors(include_input=False, include_url=False)))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         parser.error(f"Cannot read config or persona ({type(exc).__name__}). Check paths and YAML.")
-    print(f"Nova | local text | {settings.local_model} | /reset or /exit")
+    print(f"Nova | Ollama | {settings.local_model} | /reset or /exit")
     while True:
         try:
             text = input("You: ").strip()

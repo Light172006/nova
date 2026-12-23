@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 508" width="1040" height="508" role="img" aria-labelledby="title desc">
   <title id="title">Nova · Phase 1 runtime</title>
-  <desc id="desc">Text and voice use the same chat code and local Gemma provider. Web research requires both web and cloud permission and uses external services.</desc>
+  <desc id="desc">Text and voice use the same chat code and local Ollama provider. Web research requires both web and cloud permission and uses external services.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10" fill="#70839b"/></marker>
     <style>
@@ -25,7 +25,7 @@
   <text x="392" y="182">Chat session</text><text x="392" y="209" class="note">Persona and turn history</text>
   <path class="edge" d="M652 192 H722"/>
   <rect x="724" y="146" width="280" height="92" rx="12" fill="#daf2ea" stroke="#87c4b4"/>
-  <text x="744" y="182">Local model</text><text x="744" y="209" class="note">Gemma 2 2B · 4-bit NF4</text>
+  <text x="744" y="182">Local model</text><text x="744" y="209" class="note">Ollama · gemma2:2b</text>
   <path d="M36 302 H1004" stroke="#c1d0df"/>
   <text x="36" y="335" class="label" style="fill:#8a5315">OPTIONAL NETWORK ACCESS</text>
   <rect x="36" y="354" width="256" height="88" rx="12" class="box"/>

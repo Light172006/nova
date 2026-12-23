@@ -8,8 +8,7 @@ collection, and retrieves the top-k most semantically similar past pairs
 to inject into the prompt as context.
 
 Design notes:
-- Embedding model runs on CPU deliberately (see all-MiniLM-L6-v2 below) so it
-  never competes with the 4-bit LLM for VRAM. Same rationale as voice/stt.py.
+- Ollama embeds each exchange with all-minilm in a separate collection.
 - Uses ChromaDB's PersistentClient, not the in-memory client, so memory
   survives process restarts. This module has no value with an in-memory
   client — the whole point is cross-session recall.
@@ -28,7 +27,7 @@ from pathlib import Path
 from typing import Optional
 
 import chromadb
-from chromadb.utils import embedding_functions
+from nova.ollama import embed
 
 logger = logging.getLogger("nova.agents.chat.memory")
 
@@ -55,29 +54,21 @@ class ConversationalMemory:
 
     # Small, CPU-friendly, 384-dim. Good enough for this scale (single-user
     # conversation history) — retrieval quality here is not the bottleneck.
-    DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
-    DEFAULT_COLLECTION_NAME = "chat_history"
+    DEFAULT_COLLECTION_NAME = "chat_history_ollama_minilm"
     DEFAULT_PERSIST_DIR = "memory/conversational_store"
 
     def __init__(
         self,
         persist_dir: str | Path = DEFAULT_PERSIST_DIR,
         collection_name: str = DEFAULT_COLLECTION_NAME,
-        embedding_model: str = DEFAULT_EMBEDDING_MODEL,
-        embedding_device: str = "cpu",
     ) -> None:
         self.persist_dir = Path(persist_dir)
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
-        self._embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-            model_name=embedding_model,
-            device=embedding_device,
-        )
-
         self._client = chromadb.PersistentClient(path=str(self.persist_dir))
         self._collection = self._client.get_or_create_collection(
             name=collection_name,
-            embedding_function=self._embedding_fn,
+            embedding_function=None,
             metadata={"hnsw:space": "cosine"},
         )
 
@@ -113,6 +104,7 @@ class ConversationalMemory:
             self._collection.add(
                 ids=[entry_id],
                 documents=[document],
+                embeddings=[embed(document)],
                 metadatas=[
                     {
                         "session_id": session_id,
@@ -151,7 +143,7 @@ class ConversationalMemory:
 
         try:
             results = self._collection.query(
-                query_texts=[query.strip()],
+                query_embeddings=[embed(query.strip())],
                 n_results=min(top_k, self._collection.count()),
             )
         except Exception:
