@@ -12,14 +12,22 @@ Nova runs as one Python process per entry point. The current design shares setti
 | Session | [ChatSession](../nova/chat.py) | Load the persona relative to the repository, assemble the prompt and keep successful turns |
 | Providers | [ModelManager](../nova/models.py) | Cache one local adapter and one hosted client per manager on first use |
 | Contracts | [Shared types](../nova/contracts.py) | Define chat messages, generation interface and typed agent responses |
-| Voice | [Voice prototype](../agents/chat/agent.py) | Transcribe with Whisper, retrieve Chroma context and speak with Piper |
+| Voice | [Voice prototype](../agents/chat/agent.py) | Transcribe with Whisper, call ChatSession and speak with Piper |
 | Web | [Research agent](../agents/web/agent.py) | Use read-only tools, validate JSON and filter citations |
 
 ### Local request
 
-The text shell reads [settings](../nova/settings.py) and the persona without importing audio, vector storage or GPU libraries. The [Ollama adapter](../nova/ollama.py) checks the installed model with `/api/show` before each request. It sends a system persona and conversation turns to `/api/chat` with streaming disabled. Reply length maps to `num_predict`. Successful turns remain in session memory. Failed calls leave history unchanged. Recalled context is transient.
+The text shell reads [settings](../nova/settings.py) and the persona without importing audio or GPU libraries. It loads Chroma only when memory is enabled. The [Ollama adapter](../nova/ollama.py) checks the installed model with `/api/show` before each request. It sends a system persona and conversation turns to `/api/chat` with streaming disabled. Reply length maps to `num_predict`. Successful turns remain in session memory. Failed calls leave history unchanged. Recalled context is transient.
 
-Ollama owns the model lifecycle and device placement across processes. The voice prototype uses CPU transcription and Ollama’s `/api/embed` with `all-minilm` for semantic recall. Chroma stores explicit vectors in a separate collection to avoid mixing embedding providers.
+Ollama owns the model lifecycle and device placement across processes. The voice prototype uses CPU transcription. Both interfaces use the same session implementation.
+
+### Prompt budget and recall
+
+[Prompt assembly](../nova/context.py) requests `context_tokens` through Ollama’s `num_ctx`. It estimates one token per UTF-8 byte plus 32 per message, reserves 128 for template overhead and reserves `max_new_tokens` for generation. This is a conservative estimate, not an exact tokenizer count. The persona and latest input have priority. Up to half the remaining budget goes to whole recalled exchanges. The rest holds the most recent contiguous sequence of complete turns.
+
+With memory enabled, [Chroma](../agents/chat/memory.py) stores Ollama `all-minilm` vectors and text together. Each session has a fresh UUID. Similarity search excludes that UUID, so the live history supplies current-session context. Old turns trimmed from this session become eligible for recall after reset or restart. Retrieved excerpts are marked as reference material and passed only to the current generation.
+
+After a successful reply, the session writes one raw user and assistant pair. Empty or failed generations do not advance history. Persistence errors are warnings and never trigger a second generation. The web agent has no path to this store.
 
 ### Web request
 
@@ -59,8 +67,8 @@ The executor will validate arguments and check permissions at each step. Externa
 
 | Store | Current state | Next step |
 | --- | --- | --- |
-| Session | In-process chat history | Reserve reply tokens and trim oldest complete turns |
-| Semantic | Chroma exchange store, retrieval in voice prototype | Save successful raw pairs once and test restart recall |
+| Session | Bounded history with reply reservation | Evaluate estimates across model families |
+| Semantic | Optional Chroma recall for text and voice | Evaluate relevance and retention controls |
 | Profile | Planned SQLite | Save explicit preferences with edit and delete controls |
 | Activity | Planned SQLite | Record outcomes and derive daily, weekly and monthly summaries |
 

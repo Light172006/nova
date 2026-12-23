@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 508" width="1040" height="508" role="img" aria-labelledby="title desc">
-  <title id="title">Nova · Phase 1 runtime</title>
+  <title id="title">Nova · Phase 2 runtime</title>
   <desc id="desc">Text and voice use the same chat code and local Ollama provider. Web research requires both web and cloud permission and uses external services.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10" fill="#70839b"/></marker>
@@ -13,16 +13,16 @@
   </defs>
   <rect width="1040" height="508" rx="18" fill="#f3f7fb"/>
   <text x="36" y="46" style="font-size:26px">Nova · Runtime architecture</text>
-  <text x="1004" y="45" text-anchor="end" class="note">Phase 1  /  Separate entry points</text>
+  <text x="1004" y="45" text-anchor="end" class="note">Phase 2  /  Separate entry points</text>
   <text x="36" y="88" class="label">LOCAL INFERENCE</text>
   <rect x="36" y="106" width="256" height="78" rx="12" class="box"/>
   <text x="54" y="137">Text CLI</text><text x="54" y="162" class="note">Keyboard and terminal</text>
   <rect x="36" y="200" width="256" height="78" rx="12" class="box"/>
-  <text x="54" y="231">Voice prototype</text><text x="54" y="256" class="note">Whisper · Chroma · Piper</text>
+  <text x="54" y="231">Voice prototype</text><text x="54" y="256" class="note">Whisper · Piper</text>
   <path class="edge" d="M292 145 H332 V192 H370"/>
   <path class="edge" d="M292 239 H332 V192 H370"/>
   <rect x="372" y="146" width="280" height="92" rx="12" class="box"/>
-  <text x="392" y="182">Chat session</text><text x="392" y="209" class="note">Persona and turn history</text>
+  <text x="392" y="182">Chat session</text><text x="392" y="209" class="note">History · optional Chroma</text>
   <path class="edge" d="M652 192 H722"/>
   <rect x="724" y="146" width="280" height="92" rx="12" fill="#daf2ea" stroke="#87c4b4"/>
   <text x="744" y="182">Local model</text><text x="744" y="209" class="note">Ollama · gemma2:2b</text>

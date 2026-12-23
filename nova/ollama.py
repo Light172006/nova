@@ -51,7 +51,11 @@ class LocalChat:
         _check_local(model)
         data = _post(
             "chat", model, messages=messages, stream=False,
-            options={"num_predict": self.settings.max_new_tokens, "temperature": 0.8, "top_p": 0.9},
+            options={
+                "num_ctx": self.settings.context_tokens,
+                "num_predict": self.settings.max_new_tokens,
+                "temperature": 0.8, "top_p": 0.9,
+            },
         )
         message = data.get("message")
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):

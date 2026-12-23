@@ -3,7 +3,7 @@
 
 # Voice and conversational memory prototypes
 numpy
-chromadb>=1
+-r requirements-memory.txt
 faster-whisper>=1.2,<2
 sounddevice
 piper-tts>=1.3.0

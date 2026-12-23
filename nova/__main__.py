@@ -13,15 +13,21 @@ def main(persona: Path | None = PERSONA) -> None:
     parser = argparse.ArgumentParser(description="Nova local text chat")
     parser.add_argument("--config", type=Path, help="YAML settings file")
     parser.add_argument("--text", action="store_true", help="start in text mode (default)")
+    parser.add_argument("--memory", action=argparse.BooleanOptionalAction, default=None,
+                        help="enable or disable persistent local conversation memory")
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
+        if args.memory is not None:
+            settings = settings.model_copy(update={"memory_enabled": args.memory})
         session = ChatSession(ModelManager(settings), persona=persona)
     except ValidationError as exc:
         parser.error(str(exc.errors(include_input=False, include_url=False)))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         parser.error(f"Cannot read config or persona ({type(exc).__name__}). Check paths and YAML.")
     print(f"Nova | Ollama | {settings.local_model} | /reset or /exit")
+    print("Local memory enabled. /reset keeps saved exchanges." if session.memory is not None
+          else "Session only. No persistent memory.")
     while True:
         try:
             text = input("You: ").strip()

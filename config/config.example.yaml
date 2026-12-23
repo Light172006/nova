@@ -1,6 +1,12 @@
 # Copy to config/config.yaml. Keep credentials in .env.
 local_model: gemma2:2b
 max_new_tokens: 200
+context_tokens: 8192
+
+# Optional local storage. Install requirements-memory.txt and pull all-minilm.
+memory_enabled: false
+memory_top_k: 4
+memory_max_distance: 0.55
 
 # Both permissions are required for the standalone web agent.
 allow_cloud: false

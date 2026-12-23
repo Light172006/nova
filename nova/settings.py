@@ -3,7 +3,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config" / "config.yaml"
@@ -14,9 +14,19 @@ class Settings(BaseModel):
 
     local_model: str = Field(default="gemma2:2b", pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_./:-]*$")
     max_new_tokens: int = Field(default=200, ge=1, le=2048)
+    context_tokens: int = Field(default=8192, ge=512, le=131072)
+    memory_enabled: bool = False
+    memory_top_k: int = Field(default=4, ge=1, le=20)
+    memory_max_distance: float = Field(default=0.55, ge=0, le=2)
     allow_cloud: bool = False
     allow_web: bool = False
     gemini_model: str = Field(default="gemini-3.1-flash-lite", pattern=r"^gemini-[\w.-]+$")
+
+    @model_validator(mode="after")
+    def check_budget(self):
+        if self.context_tokens <= self.max_new_tokens + 160:
+            raise ValueError("context_tokens must leave space for the prompt and reply")
+        return self
 
 
 def load_settings(path: Path | None = None) -> Settings:
