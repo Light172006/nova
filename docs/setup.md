@@ -47,6 +47,32 @@ Set `local_model: llama3.2:3b` in `config/config.yaml` or use another local chat
 | Hosted model rejected | Select a local model. To disable cloud features in Ollama itself, set `OLLAMA_NO_CLOUD=1` in its environment and restart Ollama. |
 | Timeout | Try `/reset`, check `ollama ps` and try a smaller model. |
 
+## Conversation memory
+
+The live session keeps recent complete exchanges. Nova reserves space for the persona, your current message and the reply. If the message is too large, shorten it or increase `context_tokens` within your model’s supported window. The default is 8192. Nova estimates prompt size conservatively, so long messages may reach this limit early.
+
+Persistent recall is optional. After installing the core requirements and chat model, run the following.
+
+```powershell
+python -m pip install -r requirements-memory.txt
+ollama pull all-minilm
+python -m nova --memory
+```
+
+Try “My favorite tea is jasmine.” Exit with `/exit`, launch again with `--memory` and ask “What is my favorite tea?” A response depends on both similarity and the model. Check for warnings if no exchanges are saved.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `memory_enabled` | `false` | Enable both reads and writes for text and voice. CLI flags override this for one run |
+| `memory_top_k` | `4` | Maximum number of earlier exchanges to consider |
+| `memory_max_distance` | `0.55` | Cosine distance cutoff. Lower values require closer matches |
+
+Nova saves raw text and vectors in `memory/conversational_store/` under the repository root. This Git-ignored directory has no application-level encryption or automatic expiry. Protect it like a private transcript. The current `chat_history_ollama_minilm` collection is separate from legacy `chat_history` vectors, which require re-embedding to reuse.
+
+`/reset` starts a fresh session. Prior exchanges can still be recalled. Use `python -m nova --no-memory` for a session with no persistent reads or writes. To retire a store, close Nova and move the directory to a private backup location. The next memory-enabled session starts with an empty store. This moves all collections, including legacy data.
+
+If Chroma cannot open, Nova warns and continues in session-only mode. If embedding, retrieval or saving fails, the current reply remains available. Check `ollama list` for `all-minilm` and verify directory permissions. Web research does not use this store.
+
 ## Optional web research
 
 ```powershell
@@ -65,13 +91,11 @@ Complete local setup, then install `python -m pip install -r requirements.txt`. 
 
 Run `python -m agents.chat.agent`. Use `record` for one utterance, `reset` to reset chat or `exit` to quit. Faster Whisper can fetch speech weights from Hugging Face on first use and includes Silero voice detection. Piper uses separate voice files. Neither speech engine is required for text chat.
 
-For semantic recall, run `ollama pull all-minilm`. The prototype queries Ollama only when the collection contains records. The local store at `memory/conversational_store/` survives reset. The new `chat_history_ollama_minilm` collection keeps old vectors separate. Existing `chat_history` records are preserved but need re-embedding before they can be recalled. Chat loops do not yet write new turns.
-
 ## Tests
 
 ```powershell
-python -m pip install -r requirements-web.txt pytest
+python -m pip install -r requirements-web.txt -r requirements-memory.txt pytest
 python -m pytest -q
 ```
 
-The suite uses simulated model and network responses. It does not qualify a Windows GPU, microphone, voice files or live API credentials. For a release, also run the manual checks above on the target machine.
+The suite uses simulated model and network responses and a temporary Chroma store for the restart test. It does not qualify a Windows GPU, microphone, voice files or live API credentials. For a release, also run the manual checks above on the target machine.

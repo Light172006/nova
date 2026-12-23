@@ -2,7 +2,7 @@
 
 Nova is a personal assistant for one Windows PC. I’m building it to learn how far local models can go on a 6 GB laptop GPU, with optional hosted research for questions that need the web.
 
-**Current milestone · Phase 1** — Local text chat, voice experiments and web research have separate entry points. Automatic routing is planned.
+**Current milestone · Phase 2** — Text and voice share bounded history and optional local recall. Web research remains separate. Automatic routing is planned.
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 
@@ -27,10 +27,22 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 | Run from the repository root | What it does | Requirements |
 | --- | --- | --- |
 | `python -m nova --text` | Local chat with the v2 persona and in-session history | Ollama with `gemma2:2b` by default |
-| `python -m agents.chat.agent` | Speaks replies with Piper. Type `record` to use Whisper. Retrieves existing Chroma memories | Full dependencies, audio hardware and voice files |
+| `python -m agents.chat.agent` | Speaks replies with Piper. Type `record` to use Whisper. | Full dependencies, audio hardware and voice files |
 | `python -m agents.web.agent` | Returns structured research with sources and caveats using Gemini, Tavily, page extraction and Wikipedia | Web dependencies, explicit permissions and keys |
 
-The chat loops do not yet save new exchanges. The web agent reads public pages. It cannot interact with forms or control a browser.
+The web agent reads public pages. It cannot interact with forms or control a browser.
+
+## Remember conversations across restarts
+
+By default, conversations stay in the current session. To save and recall successful exchanges locally, run these commands after the quick start.
+
+```powershell
+python -m pip install -r requirements-memory.txt
+ollama pull all-minilm
+python -m nova --memory
+```
+
+Use `--memory` again on the next launch. Set `memory_enabled: true` in `config/config.yaml` to enable it for both text and voice. Saved conversations include the full text of your questions and replies. **Reset clears only the current session.** Use `python -m nova --no-memory` to skip reads and writes. See [memory setup](docs/setup.md#conversation-memory).
 
 ## Privacy and configuration
 

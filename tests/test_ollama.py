@@ -45,6 +45,7 @@ def test_chat_request(monkeypatch):
     assert body["messages"][1] == {"role": "user", "content": "hello"}
     assert body["stream"] is False
     assert body["options"]["num_predict"] == 45
+    assert body["options"]["num_ctx"] == 8192
 
 
 @pytest.mark.parametrize("failure, advice", [
