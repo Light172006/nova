@@ -51,6 +51,8 @@ Set `local_model: llama3.2:3b` in `config/config.yaml` or use another local chat
 
 The live session keeps recent complete exchanges. Nova reserves space for the persona, your current message and the reply. If the message is too large, shorten it or increase `context_tokens` within your model’s supported window. The default is 8192. Nova estimates prompt size conservatively, so long messages may reach this limit early.
 
+For direct name recall, say “My name is Alex” and later ask “What is my name?” Nova checks the latest explicit introduction in the session or saved user messages. This works with existing Phase 2 records, even when a prior answer was wrong. It recognizes simple standalone introductions, not every phrasing. Other questions use semantic recall.
+
 Persistent recall is optional. After installing the core requirements and chat model, run the following.
 
 ```powershell

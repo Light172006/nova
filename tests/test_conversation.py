@@ -128,3 +128,52 @@ else:
 """
     for phase in ("write", "read"):
         subprocess.run([sys.executable, "-c", code, str(tmp_path), phase], check=True, timeout=60)
+
+
+def test_name_lookup_prefers_current_correction_and_resets_without_storage():
+    session = make_session()
+    session.respond("my name is river")
+    assert session.respond("what is my name").result == "Your name is River."
+    session.respond("My name is Alex Lee.")
+    assert session.respond("What's my name?").result == "Your name is Alex Lee."
+    session.reset()
+    assert session.respond("what is my name?").result == "answer"
+
+
+@pytest.mark.parametrize("text", [
+    "my name is not Morgan", "Is my name Sam?", "my name is Pat?",
+    "write a story where my name is Alex", "my name is Sam and I like tea",
+])
+def test_only_direct_introductions_count(text):
+    session = make_session()
+    session.respond(text)
+    assert session.respond("what is my name?").result == "answer"
+
+
+def test_failed_introduction_is_not_saved():
+    session = make_session()
+    session.models.chat.generate.side_effect = ModelError("failed")
+    assert session.respond("My name is Lee").status == "error"
+    assert session.user_name is None
+
+
+def test_name_recall_from_existing_chroma_ignores_wrong_assistant_replies(tmp_path, monkeypatch):
+    pytest.importorskip("chromadb")
+    from agents.chat import memory
+
+    # The introduction is outside the similarity cutoff. The old denial matches exactly.
+    def vector(text):
+        return [0.0, 1.0] if text.lower().startswith("user: my name is") else [1.0, 0.0]
+
+    monkeypatch.setattr(memory, "embed", vector)
+    store = memory.ConversationalMemory(tmp_path)
+    assert store.store_turn("My name is Morgan", "Hello!")
+    assert store.store_turn("my name is river", "Nice to meet you.")
+    assert store.store_turn("what is my name", "You haven't specified your name.")
+    assert store.store_turn("hello", "My name is Riley.")
+    monkeypatch.setattr(chat, "open_memory", lambda: store)
+    for question in ("what is my name", "what is my name?"):
+        session = make_session(memory_enabled=True)
+        assert session.respond(question).result == "Your name is River."
+        session.models.chat.generate.assert_not_called()
+    assert store.count() == 6
