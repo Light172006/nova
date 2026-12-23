@@ -1,10 +1,11 @@
 import argparse
+import logging
 from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
-from .chat import ChatSession, PERSONA
+from .chat import PERSONA, ChatSession
 from .models import ModelManager
 from .settings import load_settings
 
@@ -15,7 +16,12 @@ def main(persona: Path | None = PERSONA) -> None:
     parser.add_argument("--text", action="store_true", help="start in text mode (default)")
     parser.add_argument("--memory", action=argparse.BooleanOptionalAction, default=None,
                         help="enable or disable persistent local conversation memory")
+    parser.add_argument("--debug-memory", action="store_true",
+                        help="print retrieval counts and decisions without transcript text")
     args = parser.parse_args()
+    if args.debug_memory:
+        logging.basicConfig(format="%(message)s")
+        logging.getLogger("nova.chat").setLevel(logging.DEBUG)
     try:
         settings = load_settings(args.config)
         if args.memory is not None:

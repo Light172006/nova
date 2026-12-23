@@ -46,6 +46,21 @@ class LocalChat:
     def __init__(self, settings: Settings):
         self.settings = settings
 
+    def select_source(self, prompt: str, count: int) -> int:
+        """Constrain recall to an existing statement or an explicit abstention."""
+        model = self.settings.local_model
+        _check_local(model)
+        data = _post(
+            "chat", model, messages=[{"role": "user", "content": prompt}], stream=False,
+            format={"type": "integer", "enum": list(range(count + 1))},
+            options={"temperature": 0, "num_ctx": self.settings.context_tokens, "num_predict": 8},
+        )
+        message = data.get("message")
+        choice = message.get("content") if isinstance(message, dict) else None
+        if isinstance(choice, str) and choice.strip() in {str(i) for i in range(count + 1)}:
+            return int(choice)
+        return 0
+
     def generate(self, messages: list[Message]) -> str:
         model = self.settings.local_model
         _check_local(model)

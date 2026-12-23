@@ -31,7 +31,18 @@ With memory enabled, [Chroma](../agents/chat/memory.py) stores Ollama `all-minil
 
 [Fact matching](../nova/identity.py) normalizes standalone user declarations and questions to the same key. For example, “fav thing to do” and “favourite activity” share one key. On the first unresolved direct lookup per session, Nova reads Chroma metadata in pages, keeping the newest explicit user statement for each key by timestamp. It ignores assistant text. Successful live statements override those values immediately. Reset drops this cache. With persistence disabled, only live statements are available.
 
-A known fact is answered directly. Other requests use the normal chat path. This avoids a failure where a long assistant reply dilutes the embedding of a short declaration, while a previous unanswered question ranks highly. The approach adds no new store. The first lookup scales with the number of saved exchanges.
+A known fact is answered directly. This avoids a failure where a long assistant reply dilutes the embedding of a short declaration, while a previous unanswered question ranks highly. The approach adds no new store. The first lookup scales with the number of saved exchanges.
+
+### Personal history and follow-ups
+
+With memory enabled, [recall](../nova/recall.py) recognizes English questions about personal history and short references to a prior answer. It works across subjects. A direct profile lookup takes priority. Advice and ordinary dialogue continue through chat.
+
+1. Collect statements from raw user messages. The session reads old metadata in pages and caches the statements until reset. A separate list holds current-session statements. Questions and common requests are filtered heuristically. Old assistant replies are excluded from this evidence.
+2. Combine vector proximity, matching terms and abbreviations, and proximity to the previous selected statement in its original session. For new records the embedding input is the user message alone. Previously stored exchange vectors still work alongside text matching. The distance cutoff applies to the vector component only.
+3. Deduplicate the candidates and limit them to `memory_top_k` and the available prompt space. Ask the local model for an integer source number using Ollama structured output. Zero means there is insufficient evidence. The program quotes the selected statement verbatim. It may show a tentative match or competing notes for clarification.
+4. Keep the source for the next related question. Reset, an ordinary exchange or a failed match clears that link.
+
+The statement cache and lexical scan scale with the number of saved messages. Prompt size stays bounded. This approach limits invented details, but the local model can still choose an irrelevant quote. It cannot recover facts that were never saved.
 
 After a successful reply, the session writes one raw user and assistant pair. Empty or failed generations do not advance history. Persistence errors are warnings and never trigger a second generation. The web agent has no path to this store.
 
