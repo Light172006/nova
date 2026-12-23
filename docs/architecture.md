@@ -27,6 +27,12 @@ Ollama owns the model lifecycle and device placement across processes. The voice
 
 With memory enabled, [Chroma](../agents/chat/memory.py) stores Ollama `all-minilm` vectors and text together. Each session has a fresh UUID. Similarity search excludes that UUID, so the live history supplies current-session context. Old turns trimmed from this session become eligible for recall after reset or restart. Retrieved excerpts are marked as reference material and passed only to the current generation.
 
+### Direct personal questions
+
+[Fact matching](../nova/identity.py) normalizes standalone user declarations and questions to the same key. For example, “fav thing to do” and “favourite activity” share one key. On the first unresolved direct lookup per session, Nova reads Chroma metadata in pages, keeping the newest explicit user statement for each key by timestamp. It ignores assistant text. Successful live statements override those values immediately. Reset drops this cache. With persistence disabled, only live statements are available.
+
+A known fact is answered directly. Other requests use the normal chat path. This avoids a failure where a long assistant reply dilutes the embedding of a short declaration, while a previous unanswered question ranks highly. The approach adds no new store. The first lookup scales with the number of saved exchanges.
+
 After a successful reply, the session writes one raw user and assistant pair. Empty or failed generations do not advance history. Persistence errors are warnings and never trigger a second generation. The web agent has no path to this store.
 
 ### Web request
@@ -69,7 +75,7 @@ The executor will validate arguments and check permissions at each step. Externa
 | --- | --- | --- |
 | Session | Bounded history with reply reservation | Evaluate estimates across model families |
 | Semantic | Optional Chroma recall for text and voice | Evaluate relevance and retention controls |
-| Profile | Planned SQLite | Save explicit preferences with edit and delete controls |
+| Profile | Session cache derived from explicit names and preferences | Add edit and delete controls |
 | Activity | Planned SQLite | Record outcomes and derive daily, weekly and monthly summaries |
 
 Keep summary links to source events. Apply retention independently of summarization. Keep private context local unless sharing is explicitly authorized. See the [roadmap](roadmap.md) for release criteria.

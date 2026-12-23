@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from .context import build_prompt, cost, recent_pairs
 from .contracts import AgentResponse, Message
-from .identity import NAME_QUESTION, introduced_name
+from .identity import question_key, stated_fact
 from .models import ModelError, ModelManager
 from .settings import ROOT
 
@@ -29,7 +29,8 @@ class ChatSession:
         self.reset()
 
     def reset(self) -> None:
-        self.user_name: str | None = None
+        self._facts: dict[str, str] = {}
+        self._loaded_facts = False
         self.session_id = str(uuid4())
         self.history: list[Message] = []
         if self.persona:
@@ -49,23 +50,36 @@ class ChatSession:
             logger.warning("Recall unavailable. Continuing with session history.")
             return []
 
-    def _known_name(self) -> str | None:
-        if self.user_name is None and self.memory is not None:
+    @property
+    def user_name(self) -> str | None:
+        return self._facts.get("name")
+
+    def _direct_answer(self, text: str) -> str | None:
+        key = question_key(text)
+        if not key:
+            return None
+        if key not in self._facts and self.memory is not None and not self._loaded_facts:
             try:
-                self.user_name = self.memory.latest_user_name()
+                # A new statement in this session wins even if its write failed.
+                self._facts = self.memory.user_facts() | self._facts
+                self._loaded_facts = True
             except Exception:
-                logger.warning("Could not read saved introductions.")
-        return self.user_name
+                logger.warning("Could not read saved user facts.")
+        value = self._facts.get(key)
+        return f"Your {key} is {value}." if value else None
 
     def respond(self, text: str, *, recalled: str = "") -> AgentResponse[str]:
         settings = self.models.settings
         try:
             if not text.strip():
                 raise ModelError("Enter a message.")
-            name = self._known_name() if NAME_QUESTION.fullmatch(text.strip()) else None
-            blocks = [] if name else ([recalled] if recalled else self._recall(text))
+            answer = self._direct_answer(text)
+            blocks = []
+            if answer is None:
+                blocks = [recalled] if recalled else self._recall(text)
             prompt, raw = build_prompt(settings, self.history, text, blocks)
-            answer = f"Your name is {name}." if name else self.models.chat.generate(prompt).strip()
+            if answer is None:
+                answer = self.models.chat.generate(prompt).strip()
             if not answer:
                 raise ModelError("The model returned an empty reply. Try again.")
         except ModelError as exc:
@@ -77,7 +91,10 @@ class ChatSession:
             )
 
         # Commit only successful turns. Recall never enters either history.
-        self.user_name = introduced_name(text) or self.user_name
+        fact = stated_fact(text)
+        if fact:
+            key, value = fact
+            self._facts[key] = value
         raw.append({"role": "assistant", "content": answer})
         system = raw[:1] if self.persona else []
         remaining = settings.context_tokens - sum(map(cost, system))

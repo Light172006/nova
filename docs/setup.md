@@ -51,7 +51,9 @@ Set `local_model: llama3.2:3b` in `config/config.yaml` or use another local chat
 
 The live session keeps recent complete exchanges. Nova reserves space for the persona, your current message and the reply. If the message is too large, shorten it or increase `context_tokens` within your model’s supported window. The default is 8192. Nova estimates prompt size conservatively, so long messages may reach this limit early.
 
-For direct name recall, say “My name is Alex” and later ask “What is my name?” Nova checks the latest explicit introduction in the session or saved user messages. This works with existing Phase 2 records, even when a prior answer was wrong. It recognizes simple standalone introductions, not every phrasing. Other questions use semantic recall.
+Nova can answer direct questions about names, favorites and preferred items from explicit user statements. For example, “My fav thing to do is sleep” matches “Whats my fav thing to do?” and “What is my favourite activity?” An updated statement such as “My favorite activity is swimming” replaces the earlier answer. The original exchange stays in the transcript.
+
+Use a short standalone statement like “My favorite tea is jasmine” or “My preferred editor is VS Code”. Free-form hints, compound statements and arbitrary paraphrases may fall back to semantic recall. Existing Phase 2 user messages work without a database migration.
 
 Persistent recall is optional. After installing the core requirements and chat model, run the following.
 
@@ -61,13 +63,13 @@ ollama pull all-minilm
 python -m nova --memory
 ```
 
-Try “My favorite tea is jasmine.” Exit with `/exit`, launch again with `--memory` and ask “What is my favorite tea?” A response depends on both similarity and the model. Check for warnings if no exchanges are saved.
+Try “My favorite tea is jasmine.” Exit with `/exit`, launch again with `--memory` and ask “What is my favorite tea?” Nova should answer “Your favorite tea is jasmine.” Check for storage warnings if the statement is missing after restart.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `memory_enabled` | `false` | Enable both reads and writes for text and voice. CLI flags override this for one run |
-| `memory_top_k` | `4` | Maximum number of earlier exchanges to consider |
-| `memory_max_distance` | `0.55` | Cosine distance cutoff. Lower values require closer matches |
+| `memory_top_k` | `4` | Maximum number of semantic matches to consider |
+| `memory_max_distance` | `0.55` | Semantic search cutoff. Direct facts bypass this filter |
 
 Nova saves raw text and vectors in `memory/conversational_store/` under the repository root. This Git-ignored directory has no application-level encryption or automatic expiry. Protect it like a private transcript. The current `chat_history_ollama_minilm` collection is separate from legacy `chat_history` vectors, which require re-embedding to reuse.
 
