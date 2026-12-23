@@ -29,7 +29,7 @@ from typing import Optional
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 
-from nova.identity import introduced_name
+from nova.identity import stated_fact
 from nova.ollama import embed
 from nova.settings import ROOT
 
@@ -126,10 +126,9 @@ class ConversationalMemory:
 
         return entry_id
 
-    def latest_user_name(self) -> str | None:
-        """Read existing raw user metadata regardless of embedding similarity."""
-        newest = ""
-        name = None
+    def user_facts(self) -> dict[str, str]:
+        """Build a per-key view of existing exchanges without re-embedding them."""
+        newest: dict[str, tuple[str, str]] = {}
         page_size = 256
         for offset in range(0, self.count(), page_size):
             page = self._collection.get(
@@ -139,11 +138,13 @@ class ConversationalMemory:
                 if not meta or not isinstance(meta.get("user_msg"), str):
                     continue
                 timestamp = meta.get("timestamp")
-                if isinstance(timestamp, str) and timestamp > newest:
-                    candidate = introduced_name(meta["user_msg"])
-                    if candidate:
-                        newest, name = timestamp, candidate
-        return name
+                fact = stated_fact(meta["user_msg"])
+                if not fact or not isinstance(timestamp, str):
+                    continue
+                key, value = fact
+                if key not in newest or timestamp > newest[key][0]:
+                    newest[key] = (timestamp, value)
+        return {key: value for key, (_, value) in newest.items()}
 
     def retrieve_relevant(
         self,
