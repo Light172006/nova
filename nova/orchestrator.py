@@ -3,7 +3,10 @@
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from typing import TYPE_CHECKING, Literal
+
+from zoneinfo import ZoneInfo, available_timezones
 
 from .chat import ChatSession
 from .contracts import AgentResponse
@@ -50,12 +53,36 @@ def _is_clock_question(text: str) -> bool:
         if len(differences) != 1:
             continue
         word, target = differences[0]
-        if len(word) == len(target) and len(word) >= 4 and any(
-            word[:i] + word[i + 1] + word[i] + word[i + 2 :] == target
-            for i in range(len(word) - 1)
+        if (
+            len(word) == len(target)
+            and len(word) >= 4
+            and any(
+                word[:i] + word[i + 1] + word[i] + word[i + 2 :] == target
+                for i in range(len(word) - 1)
+            )
         ):
             return True
     return False
+
+
+@cache
+def _time_zone_names() -> tuple[dict[str, str], dict[str, set[str]]]:
+    zones = available_timezones()
+    names = {zone.casefold(): zone for zone in zones}
+    cities: dict[str, set[str]] = {}
+    for zone in zones:
+        if "/" in zone and not zone.startswith(("Etc/", "US/", "Canada/")):
+            city = zone.rsplit("/", 1)[-1].replace("_", " ").casefold()
+            cities.setdefault(city, set()).add(zone)
+    return names, cities
+
+
+def _clock_request(text: str) -> str | None:
+    question, _, place = text.partition(" in ")
+    question = re.sub(r" (?:right )?now$", "", question)
+    if question == "/time" or _is_clock_question(question):
+        return re.sub(r" (?:right )?now$", "", place)
+    return None
 
 
 @dataclass(frozen=True)
@@ -76,11 +103,12 @@ def route(text: str) -> Plan:
         if len(parts) == 1:
             return Plan("invalid", f"Usage: {command} <text>")
         return Plan("web" if command == "/web" else "chat", parts[1])
-    simple = text.lower().rstrip("?.!")
+    simple = " ".join(text.lower().rstrip("?.!").split())
     if text.lower() in {"reset", "/reset"}:
         return Plan("reset")
-    if simple == "/time" or _is_clock_question(simple):
-        return Plan("time")
+    place = _clock_request(simple)
+    if place is not None:
+        return Plan("time", place)
     if simple in {"/date", "what's today's date", "what is today's date", "what day is it"}:
         return Plan("date")
     if text.startswith("/"):
@@ -120,6 +148,7 @@ class Orchestrator:
     def __init__(self, session: ChatSession):
         self.session = session
         self.pending: str | None = None
+        self.awaiting_city = False
 
     def _research(self, query: str) -> AgentResponse[str]:
         try:
@@ -136,6 +165,16 @@ class Orchestrator:
     def respond(self, text: str) -> AgentResponse[str]:
         plan = route(text)
         pending, self.pending = self.pending, None
+        awaiting_city, self.awaiting_city = self.awaiting_city, False
+        if awaiting_city and plan.action == "chat" and not text.strip().startswith("/"):
+            place = text.lower().strip().rstrip("?.!").removeprefix("in ").strip()
+            names, cities = _time_zone_names()
+            if (
+                place.replace(" ", "_") in names
+                or place in cities
+                or text.lower().strip().startswith("in ")
+            ):
+                plan = Plan("time", place)
         if plan.action == "confirm":
             if pending is None:
                 return reply("No pending query.", error=True)
@@ -150,7 +189,41 @@ class Orchestrator:
             self.session.reset()
             return reply("Session cleared.")
         if plan.action == "time":
-            return reply(datetime.now().astimezone().strftime("%H:%M:%S %Z"))
+            if not plan.text:
+                return reply(datetime.now().astimezone().strftime("%H:%M:%S %Z"))
+            if plan.text in {
+                "usa",
+                "us",
+                "u.s.",
+                "u.s.a.",
+                "united states",
+                "america",
+                "canada",
+                "australia",
+                "russia",
+                "brazil",
+                "mexico",
+            }:
+                self.awaiting_city = True
+                return reply(
+                    "Which city or time zone do you mean? For example, New York.", followup=True
+                )
+            names, cities = _time_zone_names()
+            matches = cities.get(plan.text, set())
+            zone = names.get(plan.text.replace(" ", "_"))
+            if zone is None and len(matches) == 1:
+                zone = next(iter(matches))
+            if zone:
+                local = datetime.now(ZoneInfo(zone))
+                return reply(f"{local:%H:%M:%S %Z (%z)} · {zone}")
+            settings = self.session.models.settings
+            if len(matches) > 1 or not (settings.allow_web and settings.allow_cloud):
+                self.awaiting_city = True
+                return reply(
+                    "Which city or IANA time zone do you mean? For example, America/New_York.",
+                    followup=True,
+                )
+            plan = Plan("preview", f"What is the current local time in {plan.text}?")
         if plan.action == "date":
             return reply(datetime.now().strftime("%A, %d %B %Y"))
         if plan.action == "chat":

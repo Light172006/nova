@@ -187,9 +187,42 @@ def test_clock_typos_use_system_clock_without_model(question):
     app._research.assert_not_called()
 
 
-@pytest.mark.parametrize("question", [
-    "what tide is it?", "what time was it?", "what time is it in Tokyo?",
-    "what time did I leave?", "/chat whta time is it?",
-])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what tide is it?",
+        "what time was it?",
+        "what time did I leave?",
+        "/chat whta time is it?",
+    ],
+)
 def test_clock_router_preserves_other_questions(question):
     assert route(question).action == "chat"
+
+
+@pytest.mark.parametrize(
+    "question", ["what is the time now?", "what time is it now?", "what time is it right now?"]
+)
+def test_current_local_time_variants(question):
+    app = runtime(False, False)
+    assert app.respond(question).status == "success"
+    app.session.models.chat.generate.assert_not_called()
+
+
+def test_city_time_followup_and_direct_request():
+    app = runtime(False, False)
+    assert app.respond("what time is it now in USA?").needs_followup
+    assert "America/New_York" in app.respond("in New York").result
+    assert "Asia/Tokyo" in app.respond("what time is it in Tokyo now?").result
+    assert "America/New_York" in app.respond("what time is it in America/New_York?").result
+    app.session.models.chat.generate.assert_not_called()
+
+
+def test_unknown_city_uses_confirmed_web_fallback():
+    app = runtime()
+    app._research = Mock()
+    assert app.respond("what time is it in an unknown city?").needs_followup
+    app._research.assert_not_called()
+    app.respond("/confirm")
+    app._research.assert_called_once_with("What is the current local time in an unknown city?")
+    app.session.models.chat.generate.assert_not_called()
