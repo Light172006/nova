@@ -12,3 +12,10 @@ memory_max_distance: 0.55
 allow_cloud: false
 allow_web: false
 gemini_model: gemini-3.1-flash-lite
+
+# Enable and configure Windows automation. Paths must be absolute.
+automation:
+  enabled: false
+  apps: {}
+  folders: {}
+  routines: {}

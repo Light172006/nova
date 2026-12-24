@@ -2,7 +2,7 @@
 
 Nova is a personal assistant for one Windows PC. I’m building it to learn how far local models can go on a 6 GB laptop GPU, with optional hosted research for questions that need the web.
 
-**Current milestone · Phase 4** — Typed and recorded input share one session for local chat, clock commands and optional web research.
+**Current milestone · Phase 5** — Nova can run configured Windows actions from the same CLI as chat, research and voice.
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 
@@ -54,6 +54,10 @@ python -m nova --memory
 Use `--memory` again on the next launch. Set `memory_enabled: true` in `config/config.yaml` to enable it for both text and voice. Saved conversations include the full text of your questions and replies. **Reset clears only the current session.** Use `python -m nova --no-memory` to skip reads and writes. See [memory setup](docs/setup.md#conversation-memory).
 
 When Nova recognizes a personal history question, it looks for your own statements and quotes the matching source. Follow-ups can use the previous source to find related details. See [diagnosing a missed memory](docs/setup.md#diagnosing-a-missed-memory) for the optional `--debug-memory` flag.
+
+## Windows automation
+
+Enable automation to open configured apps and folders, change speaker volume, check storage or battery, and run launch routines. Nova previews file moves, close requests and shutdown before accepting typed confirmation. See the [Windows setup](docs/setup.md#windows-automation).
 
 ## Privacy and configuration
 

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
 from typing import TYPE_CHECKING, Literal
-
 from zoneinfo import ZoneInfo, available_timezones
 
+from .automation import Automation, Command, PendingAction, automation_command
 from .chat import ChatSession
 from .contracts import AgentResponse
 from .models import ModelError
@@ -19,10 +19,14 @@ HELP = """Ask a question to chat locally.
 /listen      Record one message
 /chat TEXT   Force local chat
 /web QUERY   Research online with configured permissions
-/confirm     Send the pending query
-/cancel      Discard the pending query
+/confirm     Execute the pending action
+/cancel      Discard the pending action
 /time  /date Show the local clock or date
-/reset       Clear the session and pending query
+/open NAME   Open a configured app or folder
+/routine NAME   Run configured app and folder launches
+/battery  /disk C  /volume 30  /mute  /unmute
+/close NAME  /move "file path" to "folder alias"  /shutdown
+/reset       Clear the session and pending action
 /exit        Quit"""
 
 _SEARCH = re.compile(
@@ -89,9 +93,20 @@ def _clock_request(text: str) -> str | None:
 @dataclass(frozen=True)
 class Plan:
     action: Literal[
-        "chat", "web", "preview", "time", "date", "reset", "help", "cancel", "confirm", "invalid"
+        "chat",
+        "web",
+        "preview",
+        "time",
+        "date",
+        "reset",
+        "help",
+        "cancel",
+        "confirm",
+        "invalid",
+        "automation",
     ]
     text: str = ""
+    command: Command | None = None
 
 
 def route(text: str) -> Plan:
@@ -112,6 +127,22 @@ def route(text: str) -> Plan:
         return Plan("time", place)
     if simple in {"/date", "what's today's date", "what is today's date", "what day is it"}:
         return Plan("date")
+    action = automation_command(text)
+    if action:
+        return Plan("automation", command=action)
+    if text.startswith("/") and command in {
+        "/open",
+        "/close",
+        "/routine",
+        "/battery",
+        "/disk",
+        "/volume",
+        "/mute",
+        "/unmute",
+        "/move",
+        "/shutdown",
+    }:
+        return Plan("invalid", "Invalid automation command. Type /help for usage.")
     if text.startswith("/"):
         return {"/confirm": Plan("confirm"), "/cancel": Plan("cancel"), "/help": Plan("help")}.get(
             text.lower(), Plan("invalid", "Unknown command. Type /help for available commands.")
@@ -148,7 +179,8 @@ def render_web(response: "WebAgentResponse") -> AgentResponse[str]:
 class Orchestrator:
     def __init__(self, session: ChatSession):
         self.session = session
-        self.pending: str | None = None
+        self.pending: str | PendingAction | None = None
+        self.automation = Automation(session.models.settings.automation)
         self.awaiting_city = False
 
     def _research(self, query: str) -> AgentResponse[str]:
@@ -179,8 +211,12 @@ class Orchestrator:
         if plan.action == "confirm":
             if pending is None:
                 return reply("No pending query.", error=True)
+            if isinstance(pending, PendingAction):
+                return self.automation.execute(pending)
             plan = Plan("web", pending)
         if plan.action == "cancel":
+            if isinstance(pending, PendingAction):
+                return reply("Windows action cancelled.")
             return reply("Query cancelled." if pending else "No pending query.")
         if plan.action == "invalid":
             return reply(plan.text, error=True)
@@ -227,6 +263,13 @@ class Orchestrator:
             plan = Plan("preview", f"What is the current local time in {plan.text}?")
         if plan.action == "date":
             return reply(datetime.now().strftime("%A, %d %B %Y"))
+        if plan.action == "chat" and not text.lstrip().startswith("/"):
+            name = text.strip().rstrip("?.!").casefold()
+            if name in self.automation.routines:
+                plan = Plan("automation", command=Command("routine", name))
+        if plan.command is not None:
+            result, self.pending = self.automation.request(plan.command)
+            return result
         if plan.action == "chat":
             return self.session.respond(plan.text)
 

@@ -128,6 +128,51 @@ Alternate typing and recording in the same session. For a smoke test, type an in
 
 Use `--memory` if you have enabled persistent memory. Use `--text` if you prefer silent replies. You can still use `/listen` in text mode. Missing audio dependencies or devices leave typed input and printed replies available. The old `python -m agents.chat.agent` command opens the same CLI in voice mode, and `record` still works as an alias for `/listen`.
 
+## Windows automation
+
+Install the optional Windows adapters in your existing environment.
+
+```powershell
+python -m pip install -r requirements-automation.txt
+```
+
+Add this section to your private `config/config.yaml`. Change the example paths to folders and executables on your PC. Nova expands Windows environment variables such as `%USERPROFILE%`. Restart Nova after changing the config.
+
+```yaml
+automation:
+  enabled: true
+  apps:
+    notepad:
+      executable: 'C:\Windows\System32\notepad.exe'
+    vscode:
+      executable: '%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe'
+      args: ['C:\Projects\nova']
+  folders:
+    downloads: '%USERPROFILE%\Downloads'
+    my nova project: 'C:\Projects\nova'
+  routines:
+    start coding: [vscode, my nova project]
+```
+
+| Input in Nova | Windows action |
+| --- | --- |
+| `open my Nova project` or `/open notepad` | Ask Windows to open the configured target |
+| `set volume to 30 percent`, `/mute`, or `/unmute` | Change and read back the default speaker state |
+| `/battery` or `/disk C` | Read battery status or drive free space |
+| `start coding` or `/routine start coding` | Request each configured launch in order and show each outcome |
+| `/move "C:\Users\You\Downloads\sample.txt" to "my nova project"` | Preview a move. The source must be within a configured folder and on the same drive as the destination. Adjust the example for your paths |
+| `close notepad` or `/shutdown` | Preview normal app closure or immediate Windows shutdown |
+
+Type `/confirm` as the next command to execute a preview, or `/cancel` to discard it. Use a disposable file for the move test. Nova refuses to overwrite a destination file. Closure sends a normal Windows close request, so the app can display its own save prompt. For Microsoft Store apps such as Spotify or modern Notepad, use the registered app ID. Run this in PowerShell and copy the `AppID` values from your own machine.
+
+```powershell
+Get-StartApps | Where-Object Name -Match 'Spotify|Notepad' | Format-Table Name, AppID -AutoSize
+```
+
+Replace the existing `executable` entry for a packaged app with `app_id: 'paste the AppID here'` under the same alias. Nova opens the registered app through the Windows shell and matches visible windows by their process app ID. For a desktop app with a separate launcher or a window owned by a different executable, set `close_executable` to the window owner's exact path. Closing still requires confirmation.
+
+Routines accept only configured launch aliases. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
+
 ## Tests
 
 ```powershell
