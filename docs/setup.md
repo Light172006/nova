@@ -120,7 +120,7 @@ python -m pip install -r requirements-voice.txt
 python -m nova --voice
 ```
 
-To hear replies, place the [Piper LibriTTS high voice](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts/high) files `en_US-libritts-high.onnx` and `en_US-libritts-high.onnx.json` in `voice/models/`. To use a different Piper voice, pass `--voice-model path/to/voice.onnx` and keep its `.onnx.json` beside it.
+The default Piper voice is stored in Git LFS. Install [Git LFS](https://git-lfs.com/), then run `git lfs pull` from the repository root to fetch the weights. The matching configuration is included in `voice/models/`. To use a different Piper voice, pass `--voice-model path/to/voice.onnx` and keep its `.onnx.json` beside it.
 
 Enable microphone access in Windows and select working default audio devices. Type `/listen` to record one English utterance. Recording ends after a pause following speech or after 15 seconds. Whisper may download its model the first time you record. The microphone opens only when you request a recording.
 

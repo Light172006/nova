@@ -22,9 +22,13 @@ build/
 dist/
 
 # Local models & voice weights
-voice/models/
+voice/models/*
 *.onnx
 *.onnx.json
+!voice/models/en_US-libritts-high.onnx
+!voice/models/en_US-libritts-high.onnx.json
+!voice/models/MODEL_CARD
+!voice/models/README.md
 
 # Runtime memory & vector stores
 memory/conversational_store/
