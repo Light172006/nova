@@ -19,3 +19,11 @@ automation:
   apps: {}
   folders: {}
   routines: {}
+
+# Record action types and outcomes locally. Retention is in calendar days.
+activity_enabled: false
+activity_retention_days: 90
+activity_summary_months: 24
+
+# Store explicit facts set through /profile.
+profile_enabled: false

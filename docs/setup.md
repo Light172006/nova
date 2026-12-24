@@ -173,6 +173,43 @@ Replace the existing `executable` entry for a packaged app with `app_id: 'paste 
 
 Routines accept only configured launch aliases. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
 
+## Activity and profile
+
+Add the settings you want to your private `config/config.yaml` and restart Nova. Both features are off by default. They use Python's built-in SQLite.
+
+```yaml
+activity_enabled: true
+activity_retention_days: 90
+activity_summary_months: 24
+profile_enabled: true
+```
+
+### Review what Nova did
+
+`/activity today`, `/activity week`, and `/activity month` summarize outcome counts by operation. Weeks start on Monday. Use `/activity last week` or `/activity last month` to review a prior period. “What did you do this week?” works from text or speech.
+
+Each summary lists event IDs. Use `/activity event 12` to inspect event 12. If there are more events, the summary displays the next page command. Nova records the operation and outcome, including failed requests, but skips confirmation previews and cancelled actions. Activity does not include chats, transcripts, query text, filenames, or automation arguments.
+
+Nova stores daily counts from raw events, weekly counts from daily summaries, and monthly counts from the weekly summaries. A week that crosses a month boundary is split for the monthly totals. To look up an older period, use commands such as `/activity day 2026-08-03`, `/activity week 2026-08-03`, or `/activity month 2026-08`. The date supplied for a week can be any day in that week.
+
+Raw event detail is retained for `activity_retention_days` calendar days, including today. Summary counts are kept for `activity_summary_months` calendar months, including the current month. An event ID stops opening once the corresponding raw event expires, and the summary shows how many events are available only as counts.
+
+Nova updates the rollups and applies retention when it records or reads activity with logging enabled. Turning logging off pauses both. The first activity operation backfills summaries from raw events still in the existing database. Events that were already pruned cannot be recovered.
+
+### Manage your profile
+
+| Input | Result |
+| --- | --- |
+| `/profile set name = Debjit` | Save or update the name |
+| `/profile set favorite tea = jasmine` | Save or update a preference |
+| `/profile show` | List explicit values |
+| `/profile get favorite tea` | Read one value |
+| `/profile forget favorite tea` | Remove the value and prevent that direct question from reviving it from older chats |
+
+For direct name and preference questions, Nova checks the explicit profile first. Custom keys also work through `/profile get`. Profile controls do not edit conversation transcripts in Chroma. A removed value may still appear if you ask Nova to recall the original exchange.
+
+Activity and profile data are stored under `data/nova.sqlite3` in the repository root and ignored by Git. The database is local and unencrypted. Neither activity nor profile data is sent automatically to Gemini.
+
 ## Tests
 
 ```powershell

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from .automation import Automation, Command, PendingAction, automation_command
 from .chat import ChatSession
 from .contracts import AgentResponse
+from .local_history import LocalHistory
 from .models import ModelError
 
 if TYPE_CHECKING:
@@ -26,6 +27,10 @@ HELP = """Ask a question to chat locally.
 /routine NAME   Run configured app and folder launches
 /battery  /disk C  /volume 30  /mute  /unmute
 /close NAME  /move "file path" to "folder alias"  /shutdown
+/activity [today|week|last week|month|last month]
+/activity day YYYY-MM-DD | week YYYY-MM-DD | month YYYY-MM
+/activity event ID
+/profile [show|get KEY|set KEY = VALUE|forget KEY]
 /reset       Clear the session and pending action
 /exit        Quit"""
 
@@ -104,6 +109,8 @@ class Plan:
         "confirm",
         "invalid",
         "automation",
+        "activity",
+        "profile",
     ]
     text: str = ""
     command: Command | None = None
@@ -119,7 +126,16 @@ def route(text: str) -> Plan:
         if len(parts) == 1:
             return Plan("invalid", f"Usage: {command} <text>")
         return Plan("web" if command == "/web" else "chat", parts[1])
+    if command == "/activity":
+        return Plan("activity", parts[1] if len(parts) == 2 else "today")
+    if command == "/profile":
+        return Plan("profile", parts[1] if len(parts) == 2 else "show")
     simple = " ".join(text.lower().rstrip("?.!").split())
+    activity = re.fullmatch(
+        r"what did (?:you|nova) do (today|this week|last week|this month|last month)", simple
+    )
+    if activity:
+        return Plan("activity", activity[1].removeprefix("this "))
     if text.lower() in {"reset", "/reset"}:
         return Plan("reset")
     place = _clock_request(simple)
@@ -181,6 +197,7 @@ class Orchestrator:
         self.session = session
         self.pending: str | PendingAction | None = None
         self.automation = Automation(session.models.settings.automation)
+        self.history_store = LocalHistory(session.models.settings)
         self.awaiting_city = False
 
     def _research(self, query: str) -> AgentResponse[str]:
@@ -212,7 +229,8 @@ class Orchestrator:
             if pending is None:
                 return reply("No pending query.", error=True)
             if isinstance(pending, PendingAction):
-                return self.automation.execute(pending)
+                result = self.automation.execute(pending)
+                return self.history_store.record("automation", pending.action, result)
             plan = Plan("web", pending)
         if plan.action == "cancel":
             if isinstance(pending, PendingAction):
@@ -220,6 +238,10 @@ class Orchestrator:
             return reply("Query cancelled." if pending else "No pending query.")
         if plan.action == "invalid":
             return reply(plan.text, error=True)
+        if plan.action == "activity":
+            return self.history_store.activity(plan.text)
+        if plan.action == "profile":
+            return self.history_store.profile(plan.text)
         if plan.action == "help":
             return reply(HELP)
         if plan.action == "reset":
@@ -269,9 +291,12 @@ class Orchestrator:
                 plan = Plan("automation", command=Command("routine", name))
         if plan.command is not None:
             result, self.pending = self.automation.request(plan.command)
+            if self.pending is None:
+                return self.history_store.record("automation", plan.command.action, result)
             return result
         if plan.action == "chat":
-            return self.session.respond(plan.text)
+            profile_answer = self.history_store.answer_profile_question(plan.text)
+            return profile_answer if profile_answer is not None else self.session.respond(plan.text)
 
         settings = self.session.models.settings
         if not (settings.allow_web and settings.allow_cloud):
@@ -288,5 +313,5 @@ class Orchestrator:
                 followup=True,
             )
         if plan.action == "web":
-            return self._research(plan.text)
+            return self.history_store.record("web", "research", self._research(plan.text))
         return reply("Unsupported request.", error=True)
