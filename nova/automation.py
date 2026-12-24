@@ -1,0 +1,360 @@
+"""Deterministic Windows actions. The user's config supplies launch targets."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from .automation_config import AutomationSettings
+from .contracts import AgentResponse
+
+Action = Literal[
+    "open", "close", "routine", "battery", "disk", "volume", "mute", "move", "shutdown"
+]
+
+
+class AutomationError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Command:
+    action: Action
+    argument: str = ""
+
+
+def automation_command(text: str) -> Command | None:
+    text = text.strip().rstrip("?.!").strip()
+    patterns: tuple[tuple[Action, str], ...] = (
+        ("open", r"(?:/open|open) (.+)"),
+        ("close", r"(?:/close|close) (.+)"),
+        ("routine", r"(?:/routine|run routine) (.+)"),
+        ("battery", r"(?:/battery|battery status|how much battery is left)"),
+        ("disk", r"(?:/disk|disk space on|how much space is free on) ([a-z]:?)"),
+        (
+            "volume",
+            r"(?:/volume|(?:set (?:the )?volume|turn (?:the )?volume (?:up|down)) to) (\d+)\s*(?:%|percent)?",
+        ),
+        ("mute", r"/?(mute|unmute)(?: (?:the )?(?:speakers|audio|volume))?"),
+        ("move", r'(?:/move|move(?: file)?) (".+"\s+to\s+".+")'),
+        ("shutdown", r"(?:/shutdown|shutdown|shut down(?: (?:my |the )?(?:pc|computer))?)"),
+    )
+    for action, pattern in patterns:
+        match = re.fullmatch(pattern, text, re.I)
+        if match:
+            return Command(action, match[1].strip() if match.lastindex else "")
+    return None
+
+
+@dataclass(frozen=True)
+class FileMove:
+    source: Path
+    destination: Path
+    fingerprint: tuple[int, int, int, int]
+    destination_folder_id: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Window:
+    handle: int
+    pid: int
+    started_at: float
+
+
+@dataclass(frozen=True)
+class PendingAction:
+    action: Literal["move", "close", "shutdown"]
+    detail: str
+    move: FileMove | None = None
+    application: Path | None = None
+    windows: tuple[Window, ...] = ()
+
+
+def _reply(message: str, *, error: bool = False, followup: bool = False) -> AgentResponse[str]:
+    return AgentResponse[str](
+        status="error" if error else "success", result=message, needs_followup=followup
+    )
+
+
+def _path(value: str) -> Path:
+    path = Path(os.path.expandvars(value)).expanduser()
+    if not path.is_absolute():
+        raise AutomationError("Configure an absolute Windows path.")
+    return path.resolve(strict=True)
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino
+
+
+def _fingerprint(path: Path) -> tuple[int, int, int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+class Windows:
+    def ensure_available(self) -> None:
+        if sys.platform != "win32":
+            raise AutomationError("Windows automation requires Windows.")
+
+    def launch(self, target: Path, args: list[str]) -> None:
+        if target.is_dir():
+            os.startfile(str(target))
+        else:
+            subprocess.Popen([str(target), *args], cwd=target.parent)
+
+    def audio(self, action: Action, argument: str) -> str:
+        from pycaw.pycaw import AudioUtilities
+
+        volume = AudioUtilities.GetSpeakers().EndpointVolume
+        if action == "mute":
+            volume.SetMute(argument.casefold() == "mute", None)
+        else:
+            level = int(argument)
+            if not 0 <= level <= 100:
+                raise AutomationError("Use a volume from 0 to 100 percent.")
+            volume.SetMasterVolumeLevelScalar(level / 100, None)
+        actual = round(volume.GetMasterVolumeLevelScalar() * 100)
+        return f"Volume is {actual}% ({'muted' if volume.GetMute() else 'unmuted'})."
+
+    def battery(self) -> str:
+        import psutil
+
+        battery = psutil.sensors_battery()
+        if battery is None:
+            return "Windows reports no battery."
+        return f"Battery is {battery.percent:g}% ({'plugged in' if battery.power_plugged else 'unplugged'})."
+
+    def disk(self, drive: str) -> str:
+        root = f"{drive[0].upper()}:\\"
+        usage = shutil.disk_usage(root)
+        return f"{root} has {usage.free / (1024**3):.1f} GiB free of {usage.total / (1024**3):.1f} GiB."
+
+    def windows(self, executable: Path) -> tuple[Window, ...]:
+        import psutil
+        import win32gui
+        import win32process
+
+        matches = []
+
+        def collect(handle, _):
+            if not win32gui.IsWindowVisible(handle):
+                return
+            _, pid = win32process.GetWindowThreadProcessId(handle)
+            if not pid:
+                return
+            try:
+                process = psutil.Process(pid)
+                if Path(process.exe()).resolve() == executable:
+                    matches.append(Window(handle, pid, process.create_time()))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                return
+
+        win32gui.EnumWindows(collect, None)
+        return tuple(matches)
+
+    def close(self, executable: Path, expected: tuple[Window, ...]) -> None:
+        import win32con
+        import win32gui
+        import win32process
+
+        if set(self.windows(executable)) != set(expected):
+            raise AutomationError("The app windows changed. Request a new preview.")
+        sent = 0
+        for window in expected:
+            try:
+                _, pid = win32process.GetWindowThreadProcessId(window.handle)
+                if pid != window.pid:
+                    raise AutomationError("Window owner changed.")
+                win32gui.PostMessage(window.handle, win32con.WM_CLOSE, 0, 0)
+                sent += 1
+            except Exception as exc:
+                raise AutomationError(
+                    f"Requested closure of {sent} of {len(expected)} windows."
+                ) from exc
+
+    def shutdown(self) -> None:
+        executable = Path(os.environ["SystemRoot"]) / "System32" / "shutdown.exe"
+        subprocess.run(
+            [str(executable), "/s", "/t", "0"], check=True, capture_output=True, timeout=10
+        )
+
+    def move(self, move: FileMove) -> None:
+        if (
+            move.source.resolve(strict=True) != move.source
+            or move.destination.parent.resolve(strict=True) != move.destination.parent
+            or _identity(move.destination.parent) != move.destination_folder_id
+            or _fingerprint(move.source) != move.fingerprint
+        ):
+            raise AutomationError("The file or folder changed. Request a new preview.")
+        if os.path.lexists(move.destination):
+            raise AutomationError("The destination already exists. Nothing was overwritten.")
+        # Windows rename refuses an existing destination, including after the check.
+        os.rename(move.source, move.destination)
+
+
+class Automation:
+    def __init__(self, settings: AutomationSettings, windows: Windows | None = None):
+        self.settings = settings
+        self.windows = windows if windows is not None else Windows()
+        self.apps = {name.strip().casefold(): app for name, app in settings.apps.items()}
+        self.folders = {
+            name.strip().casefold(): folder for name, folder in settings.folders.items()
+        }
+        self.routines = {
+            name.strip().casefold(): steps for name, steps in settings.routines.items()
+        }
+
+    def _require_enabled(self) -> None:
+        if not self.settings.enabled:
+            raise AutomationError(
+                "Enable automation.enabled in config/config.yaml to use Windows actions."
+            )
+        self.windows.ensure_available()
+
+    def _executable(self, name: str) -> Path:
+        if name not in self.apps:
+            raise AutomationError("Use an app alias from automation.apps.")
+        path = _path(self.apps[name].executable)
+        if not path.is_file() or path.suffix.lower() != ".exe":
+            raise AutomationError("An app alias must point to an existing .exe file.")
+        return path
+
+    def _launch_target(self, name: str) -> tuple[Path, list[str]]:
+        if name in self.folders:
+            path = _path(self.folders[name])
+            if not path.is_dir():
+                raise AutomationError("A folder alias must point to an existing directory.")
+            return path, []
+        return self._executable(name), self.apps[name].args
+
+    def _prepare_move(self, argument: str) -> FileMove:
+        match = re.fullmatch(r'"([^"]+)"\s+to\s+"([^"]+)"', argument, re.I)
+        if not match:
+            raise AutomationError('Use /move "full file path" to "folder alias".')
+        raw_source, alias = match.groups()
+        name = alias.strip().casefold()
+        roots = []
+        for target in self.folders.values():
+            try:
+                root = _path(target)
+            except OSError:
+                continue
+            if root.is_dir():
+                roots.append(root)
+        if name not in self.folders:
+            raise AutomationError("Use a configured folder alias as the destination.")
+        target = _path(self.folders[name])
+        source = _path(raw_source)
+        if (
+            not target.is_dir()
+            or not source.is_file()
+            or not any(source.is_relative_to(root) for root in roots)
+        ):
+            raise AutomationError(
+                "Choose a file inside a configured folder and a configured destination folder."
+            )
+        destination = target / source.name
+        if os.path.lexists(destination):
+            raise AutomationError("The destination already exists. Nothing was overwritten.")
+        if source.stat().st_dev != target.stat().st_dev:
+            raise AutomationError("Choose a destination on the same drive.")
+        return FileMove(source, destination, _fingerprint(source), _identity(target))
+
+    def request(self, command: Command) -> tuple[AgentResponse[str], PendingAction | None]:
+        name = command.argument.casefold()
+        try:
+            self._require_enabled()
+            if command.action == "open":
+                target, args = self._launch_target(name)
+                self.windows.launch(target, args)
+                return _reply(f"Requested opening {target}."), None
+            if command.action == "routine":
+                if name not in self.routines:
+                    raise AutomationError("Use a routine alias from automation.routines.")
+                steps = [
+                    (alias, *self._launch_target(alias.strip().casefold()))
+                    for alias in self.routines[name]
+                ]
+                results = []
+                successes = 0
+                for alias, path, args in steps:
+                    try:
+                        self.windows.launch(path, args)
+                        results.append(f"{alias}: launch requested")
+                        successes += 1
+                    except (OSError, ValueError):
+                        results.append(f"{alias}: launch failed")
+                status = (
+                    "success" if successes == len(steps) else "partial" if successes else "error"
+                )
+                return AgentResponse[str](
+                    status=status, result="\n".join(results), needs_followup=False
+                ), None
+            if command.action in {"mute", "volume"}:
+                if command.action == "volume" and not 0 <= int(command.argument) <= 100:
+                    raise AutomationError("Use a volume from 0 to 100 percent.")
+                return _reply(self.windows.audio(command.action, name)), None
+            if command.action == "battery":
+                return _reply(self.windows.battery()), None
+            if command.action == "disk":
+                return _reply(self.windows.disk(name)), None
+            if command.action == "move":
+                move = self._prepare_move(command.argument)
+                pending = PendingAction(
+                    "move", f"Move {move.source} to {move.destination}", move=move
+                )
+            elif command.action == "close":
+                executable = self._executable(name)
+                windows = self.windows.windows(executable)
+                if not windows:
+                    raise AutomationError("No visible windows found for that app.")
+                pending = PendingAction(
+                    "close",
+                    f"Request closure of {len(windows)} windows for {executable}",
+                    application=executable,
+                    windows=windows,
+                )
+            elif command.action == "shutdown":
+                pending = PendingAction("shutdown", "Shut down this Windows PC now")
+            else:
+                raise AutomationError("Unsupported automation action.")
+            return _reply(
+                f"{pending.detail}\nType /confirm to proceed or /cancel.", followup=True
+            ), pending
+        except Exception as exc:
+            return self._failure(exc), None
+
+    def execute(self, pending: PendingAction) -> AgentResponse[str]:
+        try:
+            self._require_enabled()
+            if pending.action == "move" and pending.move:
+                self.windows.move(pending.move)
+                return _reply(f"Moved file to {pending.move.destination}.")
+            if pending.action == "close" and pending.application:
+                self.windows.close(pending.application, pending.windows)
+                return _reply(
+                    "Windows received the close requests. The app may ask you to save your work."
+                )
+            if pending.action == "shutdown":
+                self.windows.shutdown()
+                return _reply("Windows accepted the shutdown request.")
+            return _reply("The pending action is invalid.", error=True)
+        except Exception as exc:
+            return self._failure(exc)
+
+    @staticmethod
+    def _failure(exc: Exception) -> AgentResponse[str]:
+        if isinstance(exc, AutomationError):
+            return _reply(str(exc), error=True)
+        if isinstance(exc, ImportError):
+            return _reply("Install requirements-automation.txt for this action.", error=True)
+        return _reply(
+            f"Windows action failed ({type(exc).__name__}). Check the configured path or device.",
+            error=True,
+        )

@@ -58,6 +58,12 @@ The managed web provider checks both permissions before constructing a Gemini cl
 
 The status is `success`, `partial` or `error`. Consumers must preserve `needs_followup` and any caveats. URL filtering checks whether a URL appeared in tool output. It cannot establish that a page supports a particular claim. LangChain middleware enforces five tool calls overall and three fetch_page calls per invocation. An over-budget batch stops before execution. One JSON repair may run separately without tools.
 
+### Windows automation
+
+The CLI routes supported requests to [Windows automation](../nova/automation.py) after the user enables it. Apps, folders and routines come from local configuration. Routines reference configured launch targets, with an outcome per step. Battery, disk and speaker volume use Windows services. Launches and window close requests report what Windows accepted.
+
+The orchestrator holds one pending request, either a web query or a Windows action. Windows previews capture the exact file or window targets. The next typed confirmation consumes that request and the adapter checks that the target still matches. File moves stay on one drive, under configured folders, and refuse overwrites. Closing requests allow the app's normal save prompt. Shutdown uses the standard Windows operation. Input stays at the OS level.
+
 ### Privacy boundaries
 
 Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. Voice has separate asset requirements. See [setup](setup.md).

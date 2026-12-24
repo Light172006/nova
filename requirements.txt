@@ -2,3 +2,4 @@
 -r requirements-web.txt
 -r requirements-memory.txt
 -r requirements-voice.txt
+-r requirements-automation.txt
