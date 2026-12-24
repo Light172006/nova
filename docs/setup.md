@@ -163,7 +163,13 @@ automation:
 | `/move "C:\Users\You\Downloads\sample.txt" to "my nova project"` | Preview a move. The source must be within a configured folder and on the same drive as the destination. Adjust the example for your paths |
 | `close notepad` or `/shutdown` | Preview normal app closure or immediate Windows shutdown |
 
-Type `/confirm` as the next command to execute a preview, or `/cancel` to discard it. Use a disposable file for the move test. Nova refuses to overwrite a destination file. Closure sends a normal Windows close request, so the app can display its own save prompt. Use the executable belonging to the visible window for app closure. Some Windows Store or launcher apps use a different executable than the launch path.
+Type `/confirm` as the next command to execute a preview, or `/cancel` to discard it. Use a disposable file for the move test. Nova refuses to overwrite a destination file. Closure sends a normal Windows close request, so the app can display its own save prompt. For Microsoft Store apps such as Spotify or modern Notepad, use the registered app ID. Run this in PowerShell and copy the `AppID` values from your own machine.
+
+```powershell
+Get-StartApps | Where-Object Name -Match 'Spotify|Notepad' | Format-Table Name, AppID -AutoSize
+```
+
+Replace the existing `executable` entry for a packaged app with `app_id: 'paste the AppID here'` under the same alias. Nova opens the registered app through the Windows shell and matches visible windows by their process app ID. For a desktop app with a separate launcher or a window owned by a different executable, set `close_executable` to the window owner's exact path. Closing still requires confirmation.
 
 Routines accept only configured launch aliases. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
 

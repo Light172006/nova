@@ -70,7 +70,7 @@ class PendingAction:
     action: Literal["move", "close", "shutdown"]
     detail: str
     move: FileMove | None = None
-    application: Path | None = None
+    application: Path | str | None = None
     windows: tuple[Window, ...] = ()
 
 
@@ -97,13 +97,38 @@ def _fingerprint(path: Path) -> tuple[int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
+def _process_app_id(pid: int) -> str | None:
+    import ctypes
+    from ctypes import wintypes
+
+    import win32api
+
+    get_id = ctypes.WinDLL("kernel32").GetApplicationUserModelId
+    get_id.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.UINT), wintypes.LPWSTR]
+    get_id.restype = wintypes.LONG
+    buffer = ctypes.create_unicode_buffer(512)
+    length = wintypes.UINT(len(buffer))
+    # PROCESS_QUERY_LIMITED_INFORMATION, sufficient to read package identity.
+    process = win32api.OpenProcess(0x1000, False, pid)
+    try:
+        if get_id(int(process), ctypes.byref(length), buffer) == 0:
+            return buffer.value
+    finally:
+        process.Close()
+    return None
+
+
 class Windows:
     def ensure_available(self) -> None:
         if sys.platform != "win32":
             raise AutomationError("Windows automation requires Windows.")
 
-    def launch(self, target: Path, args: list[str]) -> None:
-        if target.is_dir():
+    def launch(self, target: Path | str, args: list[str]) -> None:
+        if isinstance(target, str):
+            from win32com.shell import shell
+
+            shell.ShellExecuteEx(lpVerb="open", lpFile=f"shell:AppsFolder\\{target}", nShow=1)
+        elif target.is_dir():
             os.startfile(str(target))
         else:
             subprocess.Popen([str(target), *args], cwd=target.parent)
@@ -135,8 +160,9 @@ class Windows:
         usage = shutil.disk_usage(root)
         return f"{root} has {usage.free / (1024**3):.1f} GiB free of {usage.total / (1024**3):.1f} GiB."
 
-    def windows(self, executable: Path) -> tuple[Window, ...]:
+    def windows(self, executable: Path | str) -> tuple[Window, ...]:
         import psutil
+        import pywintypes
         import win32gui
         import win32process
 
@@ -150,15 +176,22 @@ class Windows:
                 return
             try:
                 process = psutil.Process(pid)
-                if Path(process.exe()).resolve() == executable:
+                if isinstance(executable, str):
+                    identity = _process_app_id(pid)
+                    matches_target = (
+                        identity is not None and identity.casefold() == executable.casefold()
+                    )
+                else:
+                    matches_target = Path(process.exe()).resolve() == executable
+                if matches_target:
                     matches.append(Window(handle, pid, process.create_time()))
-            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, pywintypes.error):
                 return
 
         win32gui.EnumWindows(collect, None)
         return tuple(matches)
 
-    def close(self, executable: Path, expected: tuple[Window, ...]) -> None:
+    def close(self, executable: Path | str, expected: tuple[Window, ...]) -> None:
         import win32con
         import win32gui
         import win32process
@@ -217,21 +250,34 @@ class Automation:
             )
         self.windows.ensure_available()
 
-    def _executable(self, name: str) -> Path:
+    def _app_target(self, name: str, *, closing: bool = False) -> Path | str:
         if name not in self.apps:
             raise AutomationError("Use an app alias from automation.apps.")
-        path = _path(self.apps[name].executable)
+        app = self.apps[name]
+        if closing and app.close_executable:
+            value = app.close_executable
+        elif app.app_id is not None:
+            return app.app_id
+        else:
+            value = app.executable
+            if any(
+                part.casefold() == "windowsapps" for part in Path(os.path.expandvars(value)).parts
+            ):
+                raise AutomationError(
+                    "For Microsoft Store apps, configure app_id from Get-StartApps."
+                )
+        path = _path(value)
         if not path.is_file() or path.suffix.lower() != ".exe":
             raise AutomationError("An app alias must point to an existing .exe file.")
         return path
 
-    def _launch_target(self, name: str) -> tuple[Path, list[str]]:
+    def _launch_target(self, name: str) -> tuple[Path | str, list[str]]:
         if name in self.folders:
             path = _path(self.folders[name])
             if not path.is_dir():
                 raise AutomationError("A folder alias must point to an existing directory.")
             return path, []
-        return self._executable(name), self.apps[name].args
+        return self._app_target(name), self.apps[name].args
 
     def _prepare_move(self, argument: str) -> FileMove:
         match = re.fullmatch(r'"([^"]+)"\s+to\s+"([^"]+)"', argument, re.I)
@@ -310,10 +356,13 @@ class Automation:
                     "move", f"Move {move.source} to {move.destination}", move=move
                 )
             elif command.action == "close":
-                executable = self._executable(name)
+                executable = self._app_target(name, closing=True)
                 windows = self.windows.windows(executable)
                 if not windows:
-                    raise AutomationError("No visible windows found for that app.")
+                    raise AutomationError(
+                        "No visible windows matched this app. Check that it is open and use its "
+                        "Get-StartApps app_id or set close_executable to the window owner's .exe."
+                    )
                 pending = PendingAction(
                     "close",
                     f"Request closure of {len(windows)} windows for {executable}",

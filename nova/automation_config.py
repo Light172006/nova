@@ -6,8 +6,22 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class App(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    executable: str = Field(min_length=1)
+    executable: str | None = Field(default=None, min_length=1)
+    app_id: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*![A-Za-z0-9][A-Za-z0-9_.-]*$",
+        max_length=130,
+    )
+    close_executable: str | None = Field(default=None, min_length=1)
     args: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if bool(self.executable) == bool(self.app_id):
+            raise ValueError("Configure exactly one of executable or app_id.")
+        if self.app_id and self.args:
+            raise ValueError("Packaged app IDs do not accept executable args.")
+        return self
 
 
 class AutomationSettings(BaseModel):

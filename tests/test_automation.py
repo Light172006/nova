@@ -166,3 +166,113 @@ def test_closed_or_replaced_windows_need_a_fresh_preview(monkeypatch, tmp_path):
     monkeypatch.setattr(backend, "windows", lambda path: (original,))
     backend.close(executable, (original,))
     post.assert_called_once_with(10, 16, 0, 0)
+
+
+def test_packaged_app_launch_and_close_use_same_registered_id():
+    app_id = "SpotifyAB.SpotifyMusic_test!Spotify"
+    settings = Settings(automation={"enabled": True, "apps": {"music": {"app_id": app_id}}})
+    backend = Mock(spec=Windows)
+    backend.windows.return_value = (Window(4, 8, 10.0),)
+    automation = Automation(settings.automation, backend)
+    opened, _ = automation.request(Command("open", "music"))
+    assert opened.status == "success"
+    backend.launch.assert_called_once_with(app_id, [])
+    preview, pending = automation.request(Command("close", "music"))
+    assert preview.needs_followup and pending is not None
+    backend.close.assert_not_called()
+    backend.windows.assert_called_once_with(app_id)
+    assert automation.execute(pending).status == "success"
+    backend.close.assert_called_once_with(app_id, (Window(4, 8, 10.0),))
+
+
+def test_launch_stub_can_have_a_distinct_close_executable(tmp_path):
+    stub = tmp_path / "stub.exe"
+    owner = tmp_path / "owner.exe"
+    stub.touch()
+    owner.touch()
+    settings = Settings(
+        automation={
+            "enabled": True,
+            "apps": {
+                "editor": {"executable": str(stub), "close_executable": str(owner)},
+            },
+        }
+    )
+    backend = Mock(spec=Windows)
+    backend.windows.return_value = (Window(1, 2, 3.0),)
+    automation = Automation(settings.automation, backend)
+    automation.request(Command("open", "editor"))
+    automation.request(Command("close", "editor"))
+    backend.launch.assert_called_once_with(stub, [])
+    backend.windows.assert_called_once_with(owner)
+
+
+def test_packaged_launch_uses_windows_shell(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    launch = Mock()
+    monkeypatch.setitem(
+        sys.modules,
+        "win32com.shell",
+        SimpleNamespace(
+            shell=SimpleNamespace(ShellExecuteEx=launch),
+        ),
+    )
+    Windows().launch("Microsoft.WindowsNotepad_test!App", [])
+    launch.assert_called_once_with(
+        lpVerb="open",
+        lpFile=r"shell:AppsFolder\Microsoft.WindowsNotepad_test!App",
+        nShow=1,
+    )
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        {"app_id": r"Microsoft.Notepad!App\bad"},
+        {"app_id": "Microsoft.Notepad!App", "executable": "C:/notepad.exe"},
+        {"app_id": "Microsoft.Notepad!App", "args": ["x"]},
+    ],
+)
+def test_packaged_app_config_rejects_mixed_or_invalid_targets(app):
+    with pytest.raises(ValidationError):
+        Settings(automation={"apps": {"editor": app}})
+
+
+def test_packaged_window_match_uses_application_identity(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from nova import automation
+
+    app_id = "Microsoft.WindowsNotepad_test!App"
+
+    def enumerate_windows(visit, context):
+        for handle in (1, 2, 3):
+            visit(handle, context)
+
+    def process(pid):
+        return SimpleNamespace(create_time=lambda: float(pid))
+
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(Process=process))
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsWindowVisible=lambda handle: handle != 3,
+            EnumWindows=enumerate_windows,
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32process",
+        SimpleNamespace(
+            GetWindowThreadProcessId=lambda handle: (0, handle * 10),
+        ),
+    )
+    monkeypatch.setattr(
+        automation, "_process_app_id", lambda pid: app_id.lower() if pid == 10 else None
+    )
+    assert Windows().windows(app_id) == (Window(1, 10, 10.0),)
