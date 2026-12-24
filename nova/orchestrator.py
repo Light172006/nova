@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from agents.web.schemas import WebAgentResponse
 
 HELP = """Ask a question to chat locally.
+/listen      Record one message
 /chat TEXT   Force local chat
 /web QUERY   Research online with configured permissions
 /confirm     Send the pending query

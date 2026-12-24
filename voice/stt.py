@@ -1,7 +1,10 @@
+import math
+
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 from faster_whisper.vad import get_speech_timestamps
+
 
 class STT:
     def __init__(self, model_size="base", device="cpu", compute_type="int8"):
@@ -19,28 +22,24 @@ class STT:
         chunk_samples = int(self.sample_rate * chunk_duration)
         buffer = []
         silence_chunks = 0
-        max_silence_chunks = int((silence_ms / 1000) / chunk_duration)
+        max_silence_chunks = max(1, math.ceil(silence_ms / (chunk_duration * 1000)))
+        speech_detected = False
 
-        stream = sd.InputStream(samplerate=self.sample_rate, channels=1, dtype="float32")
-        stream.start()
+        with sd.InputStream(samplerate=self.sample_rate, channels=1, dtype="float32") as stream:
+            for _ in range(math.ceil(max_seconds / chunk_duration)):
+                chunk, _ = stream.read(chunk_samples)
+                chunk = chunk.flatten()
+                buffer.append(chunk)
 
-        for _ in range(int(max_seconds / chunk_duration)):
-            chunk, _ = stream.read(chunk_samples)
-            chunk = chunk.flatten()
-            buffer.append(chunk)
+                if get_speech_timestamps(chunk, sampling_rate=self.sample_rate):
+                    speech_detected = True
+                    silence_chunks = 0
+                elif speech_detected:
+                    silence_chunks += 1
+                    if silence_chunks >= max_silence_chunks:
+                        break
 
-            speech_ts = get_speech_timestamps(chunk, sampling_rate=self.sample_rate)
-            if len(speech_ts) == 0:
-                silence_chunks += 1
-            else:
-                silence_chunks = 0
-
-            if silence_chunks >= max_silence_chunks and len(buffer) > 2:
-                break
-
-        stream.stop()
-        stream.close()
-        return np.concatenate(buffer)
+        return np.concatenate(buffer) if speech_detected else np.empty(0, dtype=np.float32)
 
     def transcribe(self, audio: np.ndarray) -> str:
         segments, _ = self.model.transcribe(audio, language="en", beam_size=5)
@@ -49,4 +48,4 @@ class STT:
     def listen(self) -> str:
         """Convenience wrapper: record + transcribe in one call."""
         audio = self.record_until_silence()
-        return self.transcribe(audio)
+        return self.transcribe(audio) if audio.size else ""

@@ -2,7 +2,7 @@
 
 Nova is a personal assistant for one Windows PC. I’m building it to learn how far local models can go on a 6 GB laptop GPU, with optional hosted research for questions that need the web.
 
-**Current milestone · Phase 3** — One text interface routes local chat, clock commands and optional web research. The separate voice prototype still uses local chat.
+**Current milestone · Phase 4** — Typed and recorded input share one session for local chat, clock commands and optional web research.
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 
@@ -34,8 +34,10 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 | Run from the repository root | What it does | Requirements |
 | --- | --- | --- |
 | `python -m nova --text` | Local chat, date and time, optional web research | Ollama with `gemma2:2b` by default |
-| `python -m agents.chat.agent` | Speaks replies with Piper. Type `record` to use Whisper. | Full dependencies, audio hardware and voice files |
+| `python -m nova --voice` | Speaks replies with Piper. Type `/listen` to record a message with Whisper. | Optional audio dependencies, audio hardware and voice files |
 | `python -m agents.web.agent` | Returns structured research with sources and caveats using Gemini, Tavily, page extraction and Wikipedia | Web dependencies, explicit permissions and keys |
+
+See [voice setup](docs/setup.md#optional-voice) for the audio dependencies and Piper files.
 
 The web agent reads public pages. It cannot interact with forms or control a browser.
 

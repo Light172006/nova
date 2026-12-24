@@ -103,7 +103,7 @@ Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config
 
 Run `python -m nova` in the repository root. Type `/web What changed in Python 3.13?` to submit the query immediately. Check the summary, key points, publication dates, source links and caveats. A partial answer carries a visible label. Web requests omit local history, retrieved memories and the persona. Web answers stay outside local memory, so include the subject again in follow-up searches.
 
-Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Selected current-events phrases also trigger previews. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model. The standalone voice prototype does not use this router.
+Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Selected current-events phrases also trigger previews. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
 
 To check failure recovery, start with either permission disabled and try `/web test`. Expect a permission message. Then use `/time` or `/chat hello` in the same session. When research is enabled, a batch exceeding five tool calls or three page fetches in a single request stops the research. Try narrowing the query.
 
@@ -111,11 +111,22 @@ For standalone JSON output, run `python -m agents.web.agent`. Ask “What change
 
 Gemini receives the request and tool results. Tavily receives search terms. Wikipedia and fetched sites receive HTTP requests. Avoid sensitive input. The date tool defaults to Asia/Kolkata and accepts an IANA zone via `NOVA_TIMEZONE`.
 
-## Optional voice prototype
+## Optional voice
 
-Complete local setup, then install `python -m pip install -r requirements.txt`. Place the [Piper LibriTTS high voice](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts/high) files `en_US-libritts-high.onnx` and `en_US-libritts-high.onnx.json` in `voice/models/`. Enable microphone access and select working default audio devices in Windows.
+Complete local chat setup, then install the audio dependencies.
 
-Run `python -m agents.chat.agent`. Use `record` for one utterance, `reset` to reset chat or `exit` to quit. Faster Whisper can fetch speech weights from Hugging Face on first use and includes Silero voice detection. Piper uses separate voice files. Neither speech engine is required for text chat.
+```powershell
+python -m pip install -r requirements-voice.txt
+python -m nova --voice
+```
+
+To hear replies, place the [Piper LibriTTS high voice](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/libritts/high) files `en_US-libritts-high.onnx` and `en_US-libritts-high.onnx.json` in `voice/models/`. To use a different Piper voice, pass `--voice-model path/to/voice.onnx` and keep its `.onnx.json` beside it.
+
+Enable microphone access in Windows and select working default audio devices. Type `/listen` to record one English utterance. Recording ends after a pause following speech or after 15 seconds. Whisper may download its model the first time you record. The microphone opens only when you request a recording.
+
+Alternate typing and recording in the same session. For a smoke test, type an introduction, then say “What is my name?” on the next turn. Try saying “What time is it now?” and check that the terminal and spoken reply agree. Type slash commands such as `/confirm` yourself. A spoken request to search online still shows a preview for you to confirm. Web source links appear in the terminal.
+
+Use `--memory` if you have enabled persistent memory. Use `--text` if you prefer silent replies. You can still use `/listen` in text mode. Missing audio dependencies or devices leave typed input and printed replies available. The old `python -m agents.chat.agent` command opens the same CLI in voice mode, and `record` still works as an alias for `/listen`.
 
 ## Tests
 

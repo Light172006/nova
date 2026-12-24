@@ -1,37 +1,10 @@
-"""Standalone voice prototype. Use python -m nova for text-only chat."""
-from nova.chat import ChatSession, GREETING
-from nova.models import ModelManager
-from nova.settings import ROOT, load_settings
+"""Compatibility entry point for Nova's voice mode."""
+
+from nova.__main__ import main as run_nova
 
 
-def main():
-    from voice.stt import STT
-    from voice.tts import TextToSpeech
-
-    session = ChatSession(ModelManager(load_settings()))
-    print("Local memory enabled. Reset keeps saved exchanges." if session.memory is not None
-          else "Session only. No persistent memory.")
-    stt = STT()
-    tts = TextToSpeech(model_path=str(ROOT / "voice/models/en_US-libritts-high.onnx"))
-    print(f"Nova: {GREETING}")
-    tts.speak(GREETING, speaker_id=650)
-
-    while True:
-        text = input("You: ").strip()
-        if text.lower() == "exit":
-            break
-        if text.lower() == "reset":
-            session.reset()
-            continue
-        if text == "record":
-            text = stt.listen().strip()
-            print(text)
-        if not text:
-            continue
-        reply = session.respond(text)
-        print(f"Nova: {reply.result}")
-        if reply.status == "success":
-            tts.speak(reply.result.replace("*", ""), speaker_id=850)
+def main() -> None:
+    run_nova(voice_default=True)
 
 
 if __name__ == "__main__":
