@@ -1,6 +1,6 @@
 # Nova architecture
 
-Nova runs as one Python process per entry point. The current design shares settings, response types and model loading. The text interface dispatches fixed workflows. Voice integration with this router is scheduled for Phase 4.
+Nova runs as one Python process per entry point. The current design shares settings, response types and model loading. The CLI dispatches the same fixed workflows for typed input and speech transcripts.
 
 ![Runtime data flow](nova-architecture.svg)
 
@@ -12,7 +12,7 @@ Nova runs as one Python process per entry point. The current design shares setti
 | Session | [ChatSession](../nova/chat.py) | Load the persona relative to the repository, assemble the prompt and keep successful turns |
 | Providers | [ModelManager](../nova/models.py) | Cache one local adapter and one hosted client per manager on first use |
 | Contracts | [Shared types](../nova/contracts.py) | Define chat messages, generation interface and typed agent responses |
-| Voice | [Voice prototype](../agents/chat/agent.py) | Transcribe with Whisper, call ChatSession and speak with Piper |
+| Voice | [Voice adapter](../nova/voice_io.py) | Transcribe with Whisper, call ChatSession and speak with Piper |
 | Web | [Research agent](../agents/web/agent.py) | Use read-only tools, validate JSON and filter citations |
 
 ### Text orchestration
@@ -25,7 +25,7 @@ Both network permissions are checked before importing research dependencies and 
 
 The text shell reads [settings](../nova/settings.py) and the persona without importing audio or GPU libraries. It loads Chroma only when memory is enabled. The [Ollama adapter](../nova/ollama.py) checks the installed model with `/api/show` before each request. It sends a system persona and conversation turns to `/api/chat` with streaming disabled. Reply length maps to `num_predict`. Successful turns remain in session memory. Failed calls leave history unchanged. Recalled context is transient.
 
-Ollama owns the model lifecycle and device placement across processes. The voice prototype uses CPU transcription. Both interfaces use the same session implementation.
+Ollama owns the model lifecycle and device placement across processes. Faster Whisper transcribes a single recording on CPU. The CLI prints each answer and can stream it through Piper. Audio adapters load on demand, and audio errors leave the session usable. Outbound web confirmation is typed.
 
 ### Prompt budget and recall
 
@@ -60,7 +60,7 @@ The status is `success`, `partial` or `error`. Consumers must preserve `needs_fo
 
 ### Privacy boundaries
 
-Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. The voice prototype has separate asset requirements. See [setup](setup.md).
+Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. Voice has separate asset requirements. See [setup](setup.md).
 
 ## Target design
 

@@ -49,19 +49,10 @@ class TextToSpeech:
         syn_config = SynthesisConfig(speaker_id=speaker_id) if speaker_id is not None else None
         sentences = split_sentences(text)
 
-        stream = sd.OutputStream(
-            samplerate=self.sample_rate,
-            channels=1,
-            dtype="int16",
-        )
-        stream.start()
-        try:
+        with sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="int16") as stream:
             for sentence in sentences:
                 for chunk in self.voice.synthesize(sentence, syn_config=syn_config):
                     stream.write(chunk.audio_int16_array)
-        finally:
-            stream.stop()
-            stream.close()
 
 
 def load_tts(config: dict) -> TextToSpeech:

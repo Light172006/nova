@@ -15,6 +15,6 @@ The first release aims to connect local conversation, optional research and voic
 | 8 · Coding | Workspace-scoped integration | Preview a diff, require approval and verify applied changes |
 | 9 · Evaluation | Compare models, latency and interruption handling | Measure quality, peak VRAM and response time before adding complexity |
 
-**Current checkpoint** — Phases 0–3 have automated coverage. Phase 3 tests run a scripted model through the real tool loop, including limit enforcement and citation rendering. A two-process check with Gemma 2, all-minilm and Chroma verified cross-session recall. Windows Ollama acceleration, audio and live research remain manual checks. The [setup guide](setup.md) describes them.
+**Current checkpoint** — Phases 0–4 have automated coverage, including mixed text and recorded input and audio failure recovery. Phase 3 tests run a scripted model through the real tool loop, including limit enforcement and citation rendering. A two-process check with Gemma 2, all-minilm and Chroma verified cross-session recall. Windows Ollama acceleration, audio and live research remain manual checks. The [setup guide](setup.md) describes them.
 
 **v0.1 release check** — After Phase 4, run a local conversation with cached assets and network access disabled. Restart and verify recall. Enable research explicitly, ask a current question, inspect the sources, then simulate a provider outage and confirm local chat still works.

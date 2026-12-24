@@ -9,12 +9,18 @@ from .chat import PERSONA, ChatSession
 from .models import ModelManager
 from .orchestrator import Orchestrator
 from .settings import load_settings
+from .voice_io import VoiceIO
 
 
-def main(persona: Path | None = PERSONA) -> None:
-    parser = argparse.ArgumentParser(description="Nova text assistant")
+def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None:
+    parser = argparse.ArgumentParser(description="Nova assistant")
     parser.add_argument("--config", type=Path, help="YAML settings file")
-    parser.add_argument("--text", action="store_true", help="start in text mode (default)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--voice", action="store_true", help="speak replies and accept typed or recorded input"
+    )
+    mode.add_argument("--text", action="store_true", help="print replies without speaking")
+    parser.add_argument("--voice-model", type=Path, help="path to a Piper .onnx voice")
     parser.add_argument(
         "--memory",
         action=argparse.BooleanOptionalAction,
@@ -40,6 +46,10 @@ def main(persona: Path | None = PERSONA) -> None:
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         parser.error(f"Cannot read config or persona ({type(exc).__name__}). Check paths and YAML.")
     runtime = Orchestrator(session)
+    speak = args.voice or (voice_default and not args.text)
+    voice = VoiceIO(args.voice_model)
+    if speak:
+        print("Voice mode. Type /listen to record, or enter a message.")
     print(f"Nova | Ollama | {settings.local_model} | /help or /exit")
     print(
         "Local memory enabled. /reset keeps saved exchanges."
@@ -49,14 +59,25 @@ def main(persona: Path | None = PERSONA) -> None:
     while True:
         try:
             text = input("You: ").strip()
+            if text.lower() in {"/listen", "record"}:
+                print("Listening for one message…")
+                text = voice.listen()
+                if not text:
+                    continue
+                print(f"Heard: {text}")
+                if text.startswith("/"):
+                    print("Type slash commands at the prompt.")
+                    continue
+            if text.lower() in {"exit", "quit", "/exit"}:
+                break
+            if text:
+                reply = runtime.respond(text)
+                label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
+                print(f"{label[reply.status]}:", reply.result, flush=True)
+                if speak and reply.status != "error" and text.lower() != "/help":
+                    voice.say(reply.result)
         except (EOFError, KeyboardInterrupt):
             break
-        if text.lower() in {"exit", "quit", "/exit"}:
-            break
-        if text:
-            reply = runtime.respond(text)
-            label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
-            print(f"{label[reply.status]}:", reply.result)
 
 
 if __name__ == "__main__":

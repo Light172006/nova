@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 508" width="1040" height="508" role="img" aria-labelledby="title desc">
-  <title id="title">Nova · Phase 3 runtime</title>
+  <title id="title">Nova · Phase 4 runtime</title>
   <desc id="desc">Text and voice use the same chat code and local Ollama provider. Web research requires both web and cloud permission and uses external services.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10" fill="#70839b"/></marker>
@@ -13,14 +13,14 @@
   </defs>
   <rect width="1040" height="508" rx="18" fill="#f3f7fb"/>
   <text x="36" y="46" style="font-size:26px">Nova · Runtime architecture</text>
-  <text x="1004" y="45" text-anchor="end" class="note">Phase 3  /  Text orchestration</text>
+  <text x="1004" y="45" text-anchor="end" class="note">Phase 4  /  Text and voice</text>
   <text x="36" y="88" class="label">LOCAL INFERENCE</text>
   <rect x="36" y="106" width="256" height="78" rx="12" class="box"/>
-  <text x="54" y="137">Text CLI</text><text x="54" y="162" class="note">Router · clock · chat</text>
+  <text x="54" y="137">Nova CLI</text><text x="54" y="162" class="note">Shared orchestrator</text>
   <rect x="36" y="200" width="256" height="78" rx="12" class="box"/>
-  <text x="54" y="231">Voice prototype</text><text x="54" y="256" class="note">Whisper · Piper</text>
+  <text x="54" y="231">Optional audio</text><text x="54" y="256" class="note">Whisper · Piper</text>
   <path class="edge" d="M292 145 H332 V192 H370"/>
-  <path class="edge" d="M292 239 H332 V192 H370"/>
+  <path class="edge" d="M164 200 V186"/>
   <rect x="372" y="146" width="280" height="92" rx="12" class="box"/>
   <text x="392" y="182">Chat session</text><text x="392" y="209" class="note">History · optional Chroma</text>
   <path class="edge" d="M652 192 H722"/>
