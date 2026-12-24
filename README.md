@@ -2,7 +2,7 @@
 
 Nova is a personal assistant for one Windows PC. I’m building it to learn how far local models can go on a 6 GB laptop GPU, with optional hosted research for questions that need the web.
 
-**Current milestone · Phase 5** — Nova can run configured Windows actions from the same CLI as chat, research and voice.
+**Current milestone · Phase 6** — Nova can keep an optional local activity history and an editable profile.
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 
@@ -58,6 +58,10 @@ When Nova recognizes a personal history question, it looks for your own statemen
 ## Windows automation
 
 Enable automation to open configured apps and folders, change speaker volume, check storage or battery, and run launch routines. Nova previews file moves, close requests and shutdown before accepting typed confirmation. See the [Windows setup](docs/setup.md#windows-automation).
+
+## Activity and profile
+
+Use `activity_enabled: true` to record the outcome of automation and web requests. Try `/activity week` for a summary or `/activity event 1` for the first event. Set `profile_enabled: true` to manage explicit facts with `/profile`. [Local history setup](docs/setup.md#activity-and-profile)
 
 ## Privacy and configuration
 

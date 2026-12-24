@@ -64,6 +64,12 @@ The CLI routes supported requests to [Windows automation](../nova/automation.py)
 
 The orchestrator holds one pending request, either a web query or a Windows action. Windows previews capture the exact file or window targets. The next typed confirmation consumes that request and the adapter checks that the target still matches. File moves stay on one drive, under configured folders, and refuse overwrites. Closing requests allow the app's normal save prompt. Shutdown uses the standard Windows operation. Input stays at the OS level.
 
+### Activity and explicit profile
+
+[LocalHistory](../nova/local_history.py) exposes the local commands through the orchestrator. [Journal](../nova/journal.py) uses Python's SQLite library and stores activity and profile values in separate tables. Final automation and web outcomes are recorded by the orchestrator after dispatch. Only the operation type and status are retained. Preview and cancellation do not emit events. Storage errors leave an executed action's result intact.
+
+Each event has a stable ID, UTC timestamp and local calendar date. Daily, weekly and monthly summaries query retained rows directly. The profile stores explicit key and value pairs. A deletion marker keeps an old Chroma value from resurfacing in the direct profile answer. The conversational store continues to hold its own transcripts. Both SQLite features require separate opt-in settings.
+
 ### Privacy boundaries
 
 Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. Voice has separate asset requirements. See [setup](setup.md).
@@ -98,7 +104,7 @@ The executor will validate arguments and check permissions at each step. Externa
 | --- | --- | --- |
 | Session | Bounded history with reply reservation | Evaluate estimates across model families |
 | Semantic | Optional Chroma recall for text and voice | Evaluate relevance and retention controls |
-| Profile | Session cache derived from explicit names and preferences | Add edit and delete controls |
-| Activity | Planned SQLite | Record outcomes and derive daily, weekly and monthly summaries |
+| Profile | Explicit SQLite facts with edit and delete controls, plus conversational recall | Broader fact extraction |
+| Activity | SQLite events and daily, weekly and monthly summaries | Evaluate retention and coverage |
 
 Keep summary links to source events. Apply retention independently of summarization. Keep private context local unless sharing is explicitly authorized. See the [roadmap](roadmap.md) for release criteria.
