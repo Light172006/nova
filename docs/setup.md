@@ -180,6 +180,7 @@ Add the settings you want to your private `config/config.yaml` and restart Nova.
 ```yaml
 activity_enabled: true
 activity_retention_days: 90
+activity_summary_months: 24
 profile_enabled: true
 ```
 
@@ -189,7 +190,11 @@ profile_enabled: true
 
 Each summary lists event IDs. Use `/activity event 12` to inspect event 12. If there are more events, the summary displays the next page command. Nova records the operation and outcome, including failed requests, but skips confirmation previews and cancelled actions. Activity does not include chats, transcripts, query text, filenames, or automation arguments.
 
-Retention keeps the configured number of calendar days including today. Nova prunes older rows when it records or reads activity with logging enabled. Turning logging off pauses recording and pruning. Summaries are generated from the retained events, so older summaries may cover only part of a period.
+Nova stores daily counts from raw events, weekly counts from daily summaries, and monthly counts from the weekly summaries. A week that crosses a month boundary is split for the monthly totals. To look up an older period, use commands such as `/activity day 2026-08-03`, `/activity week 2026-08-03`, or `/activity month 2026-08`. The date supplied for a week can be any day in that week.
+
+Raw event detail is retained for `activity_retention_days` calendar days, including today. Summary counts are kept for `activity_summary_months` calendar months, including the current month. An event ID stops opening once the corresponding raw event expires, and the summary shows how many events are available only as counts.
+
+Nova updates the rollups and applies retention when it records or reads activity with logging enabled. Turning logging off pauses both. The first activity operation backfills summaries from raw events still in the existing database. Events that were already pruned cannot be recovered.
 
 ### Manage your profile
 

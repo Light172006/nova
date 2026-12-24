@@ -28,6 +28,7 @@ HELP = """Ask a question to chat locally.
 /battery  /disk C  /volume 30  /mute  /unmute
 /close NAME  /move "file path" to "folder alias"  /shutdown
 /activity [today|week|last week|month|last month]
+/activity day YYYY-MM-DD | week YYYY-MM-DD | month YYYY-MM
 /activity event ID
 /profile [show|get KEY|set KEY = VALUE|forget KEY]
 /reset       Clear the session and pending action

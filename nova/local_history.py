@@ -3,6 +3,7 @@
 import logging
 import re
 import sqlite3
+from datetime import date
 
 from .contracts import AgentResponse
 from .identity import question_key
@@ -28,7 +29,11 @@ def _profile_key(text: str) -> str:
 class LocalHistory:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.journal = Journal(ROOT / "data" / "nova.sqlite3", settings.activity_retention_days)
+        self.journal = Journal(
+            ROOT / "data" / "nova.sqlite3",
+            settings.activity_retention_days,
+            settings.activity_summary_months,
+        )
 
     def record(
         self, capability: str, action: str, result: AgentResponse[str]
@@ -50,6 +55,10 @@ class LocalHistory:
         period = re.fullmatch(
             r"(today|week|last week|month|last month)(?: ([1-9][0-9]{0,5}))?", argument
         )
+        dated = re.fullmatch(
+            r"(day|week|month) ([0-9]{4}-[0-9]{2}(?:-[0-9]{2})?)(?: ([1-9][0-9]{0,5}))?",
+            argument,
+        )
         try:
             if event:
                 detail = self.journal.event(int(event[1]))
@@ -60,10 +69,26 @@ class LocalHistory:
                 )
             if period:
                 return _response(self.journal.summary(period[1], int(period[2] or 1)))
+            if dated:
+                tier, stamp, page = dated.groups()
+                if (tier == "month") != (len(stamp) == 7):
+                    raise ValueError("Invalid activity date.")
+                anchor = date.fromisoformat(stamp + "-01" if tier == "month" else stamp)
+                return _response(
+                    self.journal.summary(
+                        "today" if tier == "day" else tier,
+                        int(page or 1),
+                        anchor=anchor,
+                    )
+                )
+        except (ValueError, OverflowError):
+            return _response(
+                "Use YYYY-MM-DD for a day or week, and YYYY-MM for a month.", error=True
+            )
         except (OSError, sqlite3.Error):
             return _response("Could not access the activity history.", error=True)
         return _response(
-            "Use /activity today, /activity week, /activity month, or /activity event ID.",
+            "Use /activity today, /activity week, /activity month YYYY-MM, or /activity event ID.",
             error=True,
         )
 

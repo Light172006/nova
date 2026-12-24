@@ -24,6 +24,7 @@ class Settings(BaseModel):
     automation: AutomationSettings = Field(default_factory=AutomationSettings)
     activity_enabled: bool = False
     activity_retention_days: int = Field(default=90, ge=1, le=3650)
+    activity_summary_months: int = Field(default=24, ge=1, le=120)
     profile_enabled: bool = False
     allow_cloud: bool = False
     allow_web: bool = False

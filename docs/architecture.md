@@ -68,7 +68,7 @@ The orchestrator holds one pending request, either a web query or a Windows acti
 
 [LocalHistory](../nova/local_history.py) exposes the local commands through the orchestrator. [Journal](../nova/journal.py) uses Python's SQLite library and stores activity and profile values in separate tables. Final automation and web outcomes are recorded by the orchestrator after dispatch. Only the operation type and status are retained. Preview and cancellation do not emit events. Storage errors leave an executed action's result intact.
 
-Each event has a stable ID, UTC timestamp and local calendar date. Daily, weekly and monthly summaries query retained rows directly. The profile stores explicit key and value pairs. A deletion marker keeps an old Chroma value from resurfacing in the direct profile answer. The conversational store continues to hold its own transcripts. Both SQLite features require separate opt-in settings.
+Each event has a stable ID, UTC timestamp and local calendar date. The journal folds new raw events into stored daily counts, rebuilds affected weekly summaries from those counts, then rebuilds affected monthly summaries from weekly slices. Weeks are split at calendar month boundaries before the monthly rollup. One SQLite transaction records the last rolled-up event ID and applies raw and summary retention, so a restart cannot count an event twice or prune it before it contributes. The schema backfills only the events still present on upgrade. The profile stores explicit key and value pairs. A deletion marker keeps an old Chroma value from resurfacing in the direct profile answer. The conversational store continues to hold its own transcripts. Both SQLite features require separate opt-in settings.
 
 ### Privacy boundaries
 

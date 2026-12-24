@@ -25,9 +25,10 @@ def period_bounds(period: str, today: date) -> tuple[date, date]:
 
 
 class Journal:
-    def __init__(self, path: Path, retention_days: int):
+    def __init__(self, path: Path, retention_days: int, summary_months: int = 24):
         self.path = path
         self.retention_days = retention_days
+        self.summary_months = summary_months
 
     @contextmanager
     def _connection(self):
@@ -51,14 +52,91 @@ class Journal:
                 """)
                 yield db
 
-    def _prune(self, db: sqlite3.Connection, today: date) -> None:
-        cutoff = today - timedelta(days=self.retention_days - 1)
-        db.execute("DELETE FROM activity WHERE day < ?", (cutoff.isoformat(),))
+    def _summary_cutoff(self, today: date) -> date:
+        month_index = today.year * 12 + today.month - self.summary_months
+        year, month = divmod(month_index, 12)
+        return date(year, month + 1, 1)
+
+    def _roll_up_and_prune(self, db: sqlite3.Connection, today: date) -> None:
+        """Fold each new raw event once, then publish coarser buckets before pruning."""
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS activity_summary (
+                tier TEXT NOT NULL, start TEXT NOT NULL,
+                capability TEXT NOT NULL, action TEXT NOT NULL, outcome TEXT NOT NULL,
+                n INTEGER NOT NULL,
+                PRIMARY KEY (tier, start, capability, action, outcome)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS activity_rollup_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                last_event_id INTEGER NOT NULL
+            )
+        """)
+        state = db.execute(
+            "SELECT last_event_id FROM activity_rollup_state WHERE singleton = 1"
+        ).fetchone()
+        last_event_id = state[0] if state else 0
+        pending = db.execute(
+            "SELECT MIN(day), MAX(id) FROM activity WHERE id > ?", (last_event_id,)
+        ).fetchone()
+        if pending[1] is not None:
+            db.execute(
+                """
+                INSERT INTO activity_summary
+                SELECT 'day', day, capability, action, outcome, COUNT(*)
+                FROM activity WHERE id > ? GROUP BY day, capability, action, outcome
+                ON CONFLICT(tier, start, capability, action, outcome)
+                DO UPDATE SET n = activity_summary.n + excluded.n
+            """,
+                (last_event_id,),
+            )
+            # Split a calendar week at month boundaries. A weekly report reads
+            # both slices, and each monthly report includes only its own slices.
+            affected_month = pending[0][:7] + "-01"
+            db.execute(
+                "DELETE FROM activity_summary WHERE tier IN ('week','month') AND start >= ?",
+                (affected_month,),
+            )
+            db.execute(
+                """
+                INSERT INTO activity_summary
+                SELECT 'week', MAX(date(start, '-6 days', 'weekday 1'), date(start, 'start of month')),
+                       capability, action, outcome, SUM(n)
+                FROM activity_summary WHERE tier = 'day' AND start >= ?
+                GROUP BY 2, capability, action, outcome
+            """,
+                (affected_month,),
+            )
+            db.execute(
+                """
+                INSERT INTO activity_summary
+                SELECT 'month', date(start, 'start of month'), capability, action, outcome, SUM(n)
+                FROM activity_summary WHERE tier = 'week' AND start >= ?
+                GROUP BY 2, capability, action, outcome
+            """,
+                (affected_month,),
+            )
+            db.execute(
+                """
+                INSERT INTO activity_rollup_state VALUES (1, ?)
+                ON CONFLICT(singleton) DO UPDATE SET last_event_id = excluded.last_event_id
+            """,
+                (pending[1],),
+            )
+        db.execute(
+            "DELETE FROM activity WHERE day < ?",
+            ((today - timedelta(days=self.retention_days - 1)).isoformat(),),
+        )
+        db.execute(
+            "DELETE FROM activity_summary WHERE start < ?",
+            (self._summary_cutoff(today).isoformat(),),
+        )
 
     def record(self, capability: str, action: str, outcome: str) -> None:
         now = datetime.now().astimezone()
         with self._connection() as db:
-            self._prune(db, now.date())
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT INTO activity (occurred_at, day, capability, action, outcome) VALUES (?, ?, ?, ?, ?)",
                 (
@@ -70,27 +148,31 @@ class Journal:
                 ),
             )
 
-    def summary(self, period: str, page: int) -> str:
+            self._roll_up_and_prune(db, now.date())
+
+    def summary(self, period: str, page: int, *, anchor: date | None = None) -> str:
         today = date.today()
-        first, end = period_bounds(period, today)
-        bounds = (first.isoformat(), end.isoformat())
+        first, end = period_bounds(period, anchor or today)
+        tier = "day" if period == "today" else period.split()[-1]
+        bounds = (max(first, self._summary_cutoff(today)).isoformat(), end.isoformat())
+        command = period
+        if anchor is not None:
+            label = anchor.isoformat()[:7] if tier == "month" else anchor.isoformat()
+            command = f"{tier} {label}"
         with self._connection() as db:
-            self._prune(db, today)
-            totals = db.execute(
-                """
-                SELECT outcome, COUNT(*) AS n FROM activity WHERE day >= ? AND day < ?
-                GROUP BY outcome ORDER BY outcome
-            """,
-                bounds,
-            ).fetchall()
+            db.execute("BEGIN IMMEDIATE")
+            self._roll_up_and_prune(db, today)
             breakdown = db.execute(
                 """
-                SELECT capability, action, outcome, COUNT(*) AS n FROM activity
-                WHERE day >= ? AND day < ? GROUP BY capability, action, outcome
-                ORDER BY capability, action, outcome
+                SELECT capability, action, outcome, SUM(n) AS n FROM activity_summary
+                WHERE tier = ? AND start >= ? AND start < ?
+                GROUP BY capability, action, outcome ORDER BY capability, action, outcome
             """,
-                bounds,
+                (tier, *bounds),
             ).fetchall()
+            retained_count = db.execute(
+                "SELECT COUNT(*) FROM activity WHERE day >= ? AND day < ?", bounds
+            ).fetchone()[0]
             events = db.execute(
                 """
                 SELECT * FROM activity WHERE day >= ? AND day < ? ORDER BY day DESC, id DESC
@@ -98,13 +180,17 @@ class Journal:
             """,
                 (*bounds, PAGE_SIZE, (page - 1) * PAGE_SIZE),
             ).fetchall()
-        if not totals:
-            return f"No activity recorded for {period}."
-        total = sum(row["n"] for row in totals)
-        counts = ", ".join(f"{row['n']} {row['outcome']}" for row in totals)
+        if not breakdown:
+            return f"No activity recorded for {command}."
+        totals: dict[str, int] = {}
+        for row in breakdown:
+            totals[row["outcome"]] = totals.get(row["outcome"], 0) + row["n"]
+        total = sum(totals.values())
+        counts = ", ".join(f"{n} {outcome}" for outcome, n in sorted(totals.items()))
+        noun = "operation" if total == 1 else "operations"
         lines = [
             f"Activity {first} to {end - timedelta(days=1)}",
-            f"{total} operations ({counts}).",
+            f"{total} {noun} ({counts}).",
         ]
         lines.extend(
             f"- {row['capability']} / {row['action']} · {row['n']} {row['outcome']}"
@@ -114,15 +200,20 @@ class Journal:
             f"#{row['id']} · {row['day']} · {row['capability']} / {row['action']} · {row['outcome']}"
             for row in events
         )
-        if not events:
+        if retained_count < total:
+            lines.append(
+                f"{total - retained_count} older operations are available only in the summary."
+            )
+        if not events and retained_count:
             lines.append("No events on this page.")
-        elif page * PAGE_SIZE < total:
-            lines.append(f"More events with /activity {period} {page + 1}")
+        elif page * PAGE_SIZE < retained_count:
+            lines.append(f"More events with /activity {command} {page + 1}")
         return "\n".join(lines)
 
     def event(self, event_id: int) -> str | None:
         with self._connection() as db:
-            self._prune(db, date.today())
+            db.execute("BEGIN IMMEDIATE")
+            self._roll_up_and_prune(db, date.today())
             row = db.execute("SELECT * FROM activity WHERE id = ?", (event_id,)).fetchone()
         if row is None:
             return None

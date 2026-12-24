@@ -111,3 +111,69 @@ def test_storage_failure_does_not_fail_a_windows_action(tmp_path, caplog):
     assert app.respond("/volume 30").result == "Volume is 30%."
     assert "Could not save" in caplog.text
     assert app.respond("/activity").status == "error"
+
+
+def seed_events(journal, *days):
+    with journal._connection() as db:
+        db.executemany(
+            "INSERT INTO activity(occurred_at,day,capability,action,outcome) VALUES (?, ?, ?, ?, ?)",
+            [(day, day, "automation", "open", "success") for day in days],
+        )
+
+
+def test_rollups_backfill_and_survive_raw_retention(tmp_path, monkeypatch):
+    from nova import journal as journal_module
+
+    class Calendar(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 24)
+
+    monkeypatch.setattr(journal_module, "date", Calendar)
+    app = runtime(tmp_path, activity_enabled=True, activity_retention_days=2)
+    seed_events(app.history_store.journal, "2026-11-29", "2026-11-30", "2026-12-01")
+    # An event lookup can trigger retention. Migration must roll up before pruning.
+    assert app.respond("/activity event 1").status == "error"
+    assert "2 operations" in app.respond("/activity month 2026-11").result
+    assert "1 operation" in app.respond("/activity month 2026-12").result
+    assert "1 operation" in app.respond("/activity day 2026-12-01").result
+    week = app.respond("/activity week 2026-12-01").result
+    assert "2 operations" in week and "2 older operations" in week and "#1" not in week
+
+    restarted = runtime(tmp_path, activity_enabled=True, activity_retention_days=2)
+    assert restarted.respond("/activity week 2026-12-01").result == week
+    with restarted.history_store.journal._connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM activity").fetchone()[0] == 0
+        buckets = db.execute("SELECT tier, start, n FROM activity_summary ORDER BY tier, start")
+        assert [tuple(row) for row in buckets] == [
+            ("day", "2026-11-29", 1),
+            ("day", "2026-11-30", 1),
+            ("day", "2026-12-01", 1),
+            ("month", "2026-11-01", 2),
+            ("month", "2026-12-01", 1),
+            ("week", "2026-11-23", 1),
+            ("week", "2026-11-30", 1),
+            ("week", "2026-12-01", 1),
+        ]
+
+
+def test_rollups_refresh_and_expire_independently(tmp_path, monkeypatch):
+    from nova import journal as journal_module
+
+    class Calendar(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 2, 2)
+
+    monkeypatch.setattr(journal_module, "date", Calendar)
+    app = runtime(tmp_path, activity_enabled=True, activity_retention_days=1)
+    journal = Journal(app.history_store.journal.path, retention_days=1, summary_months=2)
+    app.history_store.journal = journal
+    seed_events(journal, "2025-12-31", "2026-01-01", "2026-02-02")
+    assert "No activity" in app.respond("/activity month 2025-12").result
+    assert "1 operation" in app.respond("/activity month 2026-01").result
+    seed_events(journal, "2026-02-02")
+    assert "2 operations" in app.respond("/activity month 2026-02").result
+    assert "2 operations" in app.respond("/activity today").result
+    assert "1 operation" in app.respond("/activity month 2026-01").result
+    assert app.respond("/activity day 2026-02-30").status == "error"

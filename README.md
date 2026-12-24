@@ -61,7 +61,7 @@ Enable automation to open configured apps and folders, change speaker volume, ch
 
 ## Activity and profile
 
-Use `activity_enabled: true` to record the outcome of automation and web requests. Try `/activity week` for a summary or `/activity event 1` for the first event. Set `profile_enabled: true` to manage explicit facts with `/profile`. [Local history setup](docs/setup.md#activity-and-profile)
+Use `activity_enabled: true` to record the outcome of automation and web requests. Stored daily, weekly, and monthly summaries have their own retention. Try `/activity week` for a summary or `/activity event 1` for the first event. Set `profile_enabled: true` to manage explicit facts with `/profile`. [Local history setup](docs/setup.md#activity-and-profile)
 
 ## Privacy and configuration
 
