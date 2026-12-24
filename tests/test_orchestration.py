@@ -174,3 +174,22 @@ def test_integrated_success_with_real_agent_and_local_tool(monkeypatch):
     )
     answer = app.respond("/web example")
     assert answer.status == "success" and "https://example.org/page" in answer.result
+
+
+@pytest.mark.parametrize("question", ["whta time is it?", "What tiem is it?", "What’s  the time?"])
+def test_clock_typos_use_system_clock_without_model(question):
+    app = runtime()
+    app._research = Mock()
+    answer = app.respond(question)
+    assert answer.status == "success"
+    assert len(answer.result.split()[0].split(":")) == 3
+    app.session.models.chat.generate.assert_not_called()
+    app._research.assert_not_called()
+
+
+@pytest.mark.parametrize("question", [
+    "what tide is it?", "what time was it?", "what time is it in Tokyo?",
+    "what time did I leave?", "/chat whta time is it?",
+])
+def test_clock_router_preserves_other_questions(question):
+    assert route(question).action == "chat"

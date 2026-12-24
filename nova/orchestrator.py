@@ -33,6 +33,31 @@ _FRESH = re.compile(
 _PERSONAL = re.compile(r"\b(?:my|mine|our|we|I|me|remember)\b", re.I)
 
 
+_CLOCK_QUESTIONS = ("what time is it", "what is the time", "whats the time")
+
+
+def _is_clock_question(text: str) -> bool:
+    # Keep the clock subject and the entire question shape. Allow one
+    # adjacent-letter swap in a longer word, such as "whta" or "tiem".
+    words = text.replace("’", "'").replace("'", "").split()
+    for question in _CLOCK_QUESTIONS:
+        expected = question.split()
+        if len(words) != len(expected):
+            continue
+        differences = [(word, target) for word, target in zip(words, expected) if word != target]
+        if not differences:
+            return True
+        if len(differences) != 1:
+            continue
+        word, target = differences[0]
+        if len(word) == len(target) and len(word) >= 4 and any(
+            word[:i] + word[i + 1] + word[i] + word[i + 2 :] == target
+            for i in range(len(word) - 1)
+        ):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Plan:
     action: Literal[
@@ -54,7 +79,7 @@ def route(text: str) -> Plan:
     simple = text.lower().rstrip("?.!")
     if text.lower() in {"reset", "/reset"}:
         return Plan("reset")
-    if simple in {"/time", "what time is it", "what's the time", "what is the time"}:
+    if simple == "/time" or _is_clock_question(simple):
         return Plan("time")
     if simple in {"/date", "what's today's date", "what is today's date", "what day is it"}:
         return Plan("date")
