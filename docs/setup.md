@@ -101,7 +101,13 @@ python -m pip install -r requirements-web.txt
 
 Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config.yaml` if missing. Existing environment variables take precedence over `.env`. Set `GEMINI_API_KEY` and `TAVILY_API_KEY`. Choose a tool-capable `gemini_model` available to your account. Enable both `allow_cloud` and `allow_web` only if you agree to send requests externally.
 
-Run `python -m agents.web.agent`. Ask “What changed in Python 3.13?” and inspect the JSON summary, citations and caveats. Type `exit` to stop. A disabled configuration stops before model creation. Search needs Tavily credentials. If the provider rejects the model, check its availability and your quota. The agent uses one configured model for research and any JSON repair.
+Run `python -m nova` in the repository root. Type `/web What changed in Python 3.13?` to submit the query immediately. Check the summary, key points, publication dates, source links and caveats. A partial answer carries a visible label. Web requests omit local history, retrieved memories and the persona. Web answers stay outside local memory, so include the subject again in follow-up searches.
+
+Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Selected current-events phrases also trigger previews. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model. The standalone voice prototype does not use this router.
+
+To check failure recovery, start with either permission disabled and try `/web test`. Expect a permission message. Then use `/time` or `/chat hello` in the same session. When research is enabled, a batch exceeding five tool calls or three page fetches in a single request stops the research. Try narrowing the query.
+
+For standalone JSON output, run `python -m agents.web.agent`. Ask “What changed in Python 3.13?” and inspect the JSON summary, citations and caveats. Type `exit` to stop. A disabled configuration stops before model creation. Search needs Tavily credentials. If the provider rejects the model, check its availability and your quota. The agent uses one configured model for research and any JSON repair.
 
 Gemini receives the request and tool results. Tavily receives search terms. Wikipedia and fetched sites receive HTTP requests. Avoid sensitive input. The date tool defaults to Asia/Kolkata and accepts an IANA zone via `NOVA_TIMEZONE`.
 

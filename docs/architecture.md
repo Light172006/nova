@@ -1,6 +1,6 @@
 # Nova architecture
 
-Nova runs as one Python process per entry point. The current design shares settings, response types and model loading. Each interface still owns its own loop.
+Nova runs as one Python process per entry point. The current design shares settings, response types and model loading. The text interface dispatches fixed workflows. Voice integration with this router is scheduled for Phase 4.
 
 ![Runtime data flow](nova-architecture.svg)
 
@@ -14,6 +14,12 @@ Nova runs as one Python process per entry point. The current design shares setti
 | Contracts | [Shared types](../nova/contracts.py) | Define chat messages, generation interface and typed agent responses |
 | Voice | [Voice prototype](../agents/chat/agent.py) | Transcribe with Whisper, call ChatSession and speak with Piper |
 | Web | [Research agent](../agents/web/agent.py) | Use read-only tools, validate JSON and filter citations |
+
+### Text orchestration
+
+The [orchestrator](../nova/orchestrator.py) turns each input into one action with a text argument. Deterministic commands handle the local clock and session controls. Ordinary requests go to ChatSession. Explicit `/web` runs a single research workflow, while natural search requests and some time-sensitive phrases produce a preview. A single pending query expires on the next input. Confirmation consumes it before execution, including on failure.
+
+Both network permissions are checked before importing research dependencies and again by the model manager during provider initialization. The web workflow shares the current configuration and sends only the query to the agent. It renders the validated result directly, preserving status, follow-up flag, points, dates, citations and caveats. Neither chat history nor retrieved memory is passed to the agent. Provider failure leaves local chat usable.
 
 ### Local request
 
@@ -48,9 +54,9 @@ After a successful reply, the session writes one raw user and assistant pair. Em
 
 ### Web request
 
-The standalone web entry point checks both permissions before constructing a Gemini client. LangChain exposes time, search, public page extraction and Wikipedia. [WebAgentResponse](../agents/web/schemas.py) specializes the shared envelope with a summary, key points, sources and caveats. Invalid output gets at most one repair with the configured model. Injected test agents need an explicit repair callable.
+The managed web provider checks both permissions before constructing a Gemini client. LangChain exposes time, search, public page extraction and Wikipedia. [WebAgentResponse](../agents/web/schemas.py) specializes the shared envelope with a summary, key points, sources and caveats. Invalid output gets at most one repair with the configured model. Injected test agents need an explicit repair callable.
 
-The status is `success`, `partial` or `error`. Consumers must preserve `needs_followup` and any caveats. URL filtering checks whether a URL appeared in tool output. It cannot establish that a page supports a particular claim. The prompt requests call limits, which still need runtime enforcement.
+The status is `success`, `partial` or `error`. Consumers must preserve `needs_followup` and any caveats. URL filtering checks whether a URL appeared in tool output. It cannot establish that a page supports a particular claim. LangChain middleware enforces five tool calls overall and three fetch_page calls per invocation. An over-budget batch stops before execution. One JSON repair may run separately without tools.
 
 ### Privacy boundaries
 

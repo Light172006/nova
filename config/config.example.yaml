@@ -8,7 +8,7 @@ memory_enabled: false
 memory_top_k: 4
 memory_max_distance: 0.55
 
-# Both permissions are required for the standalone web agent.
+# Both permissions are required for /web and standalone web research.
 allow_cloud: false
 allow_web: false
 gemini_model: gemini-3.1-flash-lite

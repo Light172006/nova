@@ -6,11 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ToolCallLimitMiddleware
+from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import ValidationError
 
 from nova.models import ModelError, ModelManager
 from nova.settings import load_settings
+
 from .schemas import WebAgentResponse, extract_json_object, ground_sources
 from .tools import fetch_page, get_datetime, web_search, wikipedia_lookup
 
@@ -33,6 +36,10 @@ def create_web_agent(models: ModelManager | None = None):
         model=manager.web,
         tools=[get_datetime, web_search, fetch_page, wikipedia_lookup],
         system_prompt=load_system_prompt(),
+        middleware=[
+            ToolCallLimitMiddleware(run_limit=5, exit_behavior="error"),
+            ToolCallLimitMiddleware(tool_name="fetch_page", run_limit=3, exit_behavior="error"),
+        ],
     )
 
 
@@ -81,6 +88,7 @@ def _extract_message_text(msg: Any) -> str:
 def run_web_agent(
     query: str,
     *,
+    models: ModelManager | None = None,
     agent: Any | None = None,
     repair_llm: Callable[[list[Any]], Any] | None = None,
 ) -> WebAgentResponse:
@@ -88,11 +96,15 @@ def run_web_agent(
     # Callers serialize the returned WebAgentResponse with `.model_dump(mode="json")`.
     try:
         if agent is None:
-            manager = ModelManager(load_settings())
+            manager = models or ModelManager(load_settings())
             agent = create_web_agent(manager)
             if repair_llm is None:
                 repair_llm = manager.web.invoke
         state = agent.invoke({"messages": [{"role": "user", "content": query}]})
+    except ToolCallLimitExceededError:
+        return WebAgentResponse.failure("Research stopped at the tool limit. Try a narrower query.")
+    except ImportError:
+        return WebAgentResponse.failure("Install requirements-web.txt to enable web research.")
     except ModelError as exc:
         return WebAgentResponse.failure(str(exc))
     except Exception as exc:
