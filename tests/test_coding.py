@@ -264,3 +264,34 @@ def test_path_and_handle_metadata_can_differ(tmp_path, workflow, monkeypatch):
     assert app.respond("/code p1.c:2-2 | update the line").needs_followup
     assert app.respond("/confirm").status == "success"
     assert target.read_bytes() == b"keep\n  updated\nkeep\n"
+
+
+@pytest.mark.parametrize("path,language,source,expected", [
+    ("p1.c", "c", 'printf("Factorial: %d\n", 120);', r'printf("Factorial: %d\n", 120);'),
+    ("p2.c", "c", 'printf("Prime: %d\n", 2);', r'printf("Prime: %d\n", 2);'),
+    ("p3.cpp", "cpp", 'std::cout << "Derived";', 'std::cout << "Derived";'),
+])
+def test_c_family_preview_and_write_remove_model_formatting(tmp_path, workflow, path, language, source, expected):
+    app, model, _ = workflow
+    fence = chr(96) * 3
+    model.propose_code.return_value = f"{fence}{language}\n{source}\n{fence}"
+    preview = app.respond(f"/code {path} | write an example")
+    assert preview.needs_followup and f"+{expected}" in preview.result
+    assert fence not in preview.result
+    assert app.respond("/confirm").status == "success"
+    assert (tmp_path / path).read_bytes() == expected.encode() + b"\n"
+
+
+def test_cpp_normalization_preserves_valid_multiline_constructs():
+    from nova.source_format import normalize_source
+
+    source = (
+        '// a quoted "comment\n'
+        '/* "another\ncomment" */\n'
+        'const auto raw = R"tag(hello\nworld)tag";\n'
+        'const auto continued = "line\\\ncontinuation";\n'
+        'const auto escaped = "hello\\nworld";\n'
+    )
+    assert normalize_source(".cpp", source) == source
+    markdown = "~~~cpp\n" + source + "~~~"
+    assert normalize_source(".md", markdown) == markdown
