@@ -26,11 +26,13 @@ def runtime(web=True, cloud=True):
     [
         ("What is the weather in Pune?", "preview"),
         ("hello", "chat"),
+        ("how’s it going?", "chat"),
+        ("What is my name?", "chat"),
         ("what time is it?", "time"),
         ("what day is it?", "date"),
         ("What's the latest release?", "preview"),
         ("search the web for pandas", "preview"),
-        ("what was my latest project?", "chat"),
+        ("what was my latest project?", "classify"),
         ("/chat latest news", "chat"),
         ("/web astronomy", "web"),
         ("/web", "invalid"),
@@ -63,7 +65,7 @@ def test_only_next_input_can_confirm(other):
 
 def test_web_isolation_and_citations(monkeypatch):
     app = runtime()
-    app.respond("private content")
+    app.respond("/chat private content")
     old = app.session.history.copy()
     app.session.memory = Mock()
     research = Mock(
@@ -172,7 +174,9 @@ def test_integrated_success_with_real_agent_and_local_tool(monkeypatch):
     app.session.models.web = ScriptedModel(
         responses=[calls("web_search", 1), AIMessage(content=json.dumps(payload))]
     )
-    answer = app.respond("/web example")
+    assert app.respond("whats the new on worlcup?").needs_followup
+    answer = app.respond("/confirm")
+    app.session.models.chat.generate.assert_not_called()
     assert answer.status == "success" and "https://example.org/page" in answer.result
 
 
@@ -188,16 +192,16 @@ def test_clock_typos_use_system_clock_without_model(question):
 
 
 @pytest.mark.parametrize(
-    "question",
+    "question,action",
     [
-        "what tide is it?",
-        "what time was it?",
-        "what time did I leave?",
-        "/chat whta time is it?",
+        ("what tide is it?", "preview"),
+        ("what time was it?", "preview"),
+        ("what time did I leave?", "classify"),
+        ("/chat whta time is it?", "chat"),
     ],
 )
-def test_clock_router_preserves_other_questions(question):
-    assert route(question).action == "chat"
+def test_clock_router_preserves_other_questions(question, action):
+    assert route(question).action == action
 
 
 @pytest.mark.parametrize(
@@ -231,6 +235,9 @@ def test_unknown_city_uses_confirmed_web_fallback():
 @pytest.mark.parametrize(
     "question",
     [
+        "whats the new on worlcup?",
+        "Why does steel rust?",
+        "Who designed the first compiler?",
         "what is the income of avengers domesday uptill now?",
         "How much has the film grossed up till now?",
         "How many votes has the bill received so far?",
@@ -251,12 +258,40 @@ def test_public_running_totals_preview_web_and_preserve_exact_question(question)
     app._research.assert_called_once_with(question)
 
 
-@pytest.mark.parametrize(
-    "question",
-    ["What is my income so far?", "/chat What is the box office to date?", "How to date someone?"],
-)
-def test_freshness_does_not_override_local_intent(question):
-    assert route(question).action == "chat"
+@pytest.mark.parametrize("question,local", [
+    ("What is my income so far?", True),
+    ("I had a rough morning", True),
+    ("Tell me about plate tectonics", False),
+    ("Can you check when my train leaves?", False),
+    ("worlcup standings pls", False),
+])
+def test_ambiguous_input_uses_only_the_intent_label(question, local):
+    app = runtime()
+    app.session.models.chat.is_conversational.return_value = local
+    answer = app.respond(question)
+    app.session.models.chat.is_conversational.assert_called_once_with(question)
+    if local:
+        assert answer.result == "local reply"
+    else:
+        assert answer.needs_followup and app.pending == question
+        app.session.models.chat.generate.assert_not_called()
+
+
+def test_classifier_failure_previews_instead_of_guessing():
+    from nova.models import ModelError
+    app = runtime()
+    app.session.models.chat.is_conversational.side_effect = ModelError("unavailable")
+    assert app.respond("explain gravity").needs_followup
+    app.session.models.chat.generate.assert_not_called()
+
+
+def test_source_free_partial_answer_is_withheld():
+    from nova.orchestrator import render_web
+    answer = render_web(WebAgentResponse.model_validate({
+        "status": "partial", "needs_followup": True,
+        "result": {"summary": "The final is tomorrow.", "sources": []},
+    }))
+    assert answer.status == "error" and "tomorrow" not in answer.result
 
 
 def test_fresh_question_with_web_disabled_does_not_guess():

@@ -25,7 +25,7 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 ## Try the router
 
 - Type `/help` for commands. `What time is it?` and `/date` use your computer’s clock.
-- Ask an ordinary question to chat locally. Use `/chat TEXT` to force local chat.
+- Greetings and personal conversation stay local. Public knowledge questions preview web research. Use `/chat TEXT` to force local chat.
 - After [enabling research](docs/setup.md#optional-web-research), use `/web Python 3.13 release notes` to send that query immediately.
 - Try “Search the web for Python 3.13 release notes”. Check the preview and type `/confirm` or `/cancel`. Any other input discards that preview and runs as a new request.
 

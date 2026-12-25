@@ -13,6 +13,7 @@ from nova.settings import Settings
 def runtime(tmp_path, **options):
     models = ModelManager(Settings(**options))
     models.chat = Mock()
+    models.chat.is_conversational.return_value = True
     models.chat.generate.return_value = "Normal chat"
     app = Orchestrator(ChatSession(models))
     app.history_store.journal = Journal(
