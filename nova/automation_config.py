@@ -1,26 +1,36 @@
 """User-owned allowlists for Windows automation."""
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class App(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     executable: str | None = Field(default=None, min_length=1)
-    app_id: str | None = Field(
-        default=None,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*![A-Za-z0-9][A-Za-z0-9_.-]*$",
-        max_length=130,
-    )
+    app_id: str | None = Field(default=None, min_length=1, max_length=1024)
     close_executable: str | None = Field(default=None, min_length=1)
     args: list[str] = Field(default_factory=list)
+
+    @field_validator("app_id")
+    @classmethod
+    def validate_app_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or not value.isprintable():
+            raise ValueError("Copy a single AppID value from Get-StartApps.")
+        if "!" in value and not re.fullmatch(r"[\w.-]+![\w.-]+", value, re.ASCII):
+            raise ValueError("Use the complete packaged AppID in PackageFamily!Application form.")
+        return value
 
     @model_validator(mode="after")
     def validate_target(self):
         if bool(self.executable) == bool(self.app_id):
             raise ValueError("Configure exactly one of executable or app_id.")
         if self.app_id and self.args:
-            raise ValueError("Packaged app IDs do not accept executable args.")
+            raise ValueError("Registered app IDs do not accept executable args.")
         return self
 
 
