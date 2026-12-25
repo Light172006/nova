@@ -125,13 +125,33 @@ class Windows:
 
     def launch(self, target: Path | str, args: list[str]) -> None:
         if isinstance(target, str):
-            from win32com.shell import shell
-
-            shell.ShellExecuteEx(lpVerb="open", lpFile=f"shell:AppsFolder\\{target}", nShow=1)
+            self._launch_registered_app(target)
         elif target.is_dir():
             os.startfile(str(target))
         else:
             subprocess.Popen([str(target), *args], cwd=target.parent)
+
+    def _launch_registered_app(self, app_id: str) -> None:
+        if "!" in app_id:
+            from win32com.shell import shell
+
+            shell.ShellExecuteEx(lpVerb="open", lpFile=f"shell:AppsFolder\\{app_id}", nShow=1)
+            return
+
+        from win32com.client import Dispatch
+
+        # Classic Start menu IDs can look like paths. Resolve them only by
+        # exact membership in AppsFolder and invoke the registered item.
+        folder = Dispatch("Shell.Application").NameSpace("shell:AppsFolder")
+        expected_id = app_id.casefold()
+        if folder is not None:
+            for item in folder.Items():
+                if (item.Path or "").casefold() == expected_id:
+                    item.InvokeVerb("open")
+                    return
+        raise AutomationError(
+            "App ID not found in Windows AppsFolder. Copy AppID from Get-StartApps."
+        )
 
     def audio(self, action: Action, argument: str) -> str:
         from pycaw.pycaw import AudioUtilities
@@ -257,6 +277,10 @@ class Automation:
         if closing and app.close_executable:
             value = app.close_executable
         elif app.app_id is not None:
+            if closing and "!" not in app.app_id:
+                raise AutomationError(
+                    "Set close_executable to the window owner's .exe for this desktop AppID."
+                )
             return app.app_id
         else:
             value = app.executable
