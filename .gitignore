@@ -42,3 +42,6 @@ Thumbs.db
 
 .pytest_cache/
 data/
+
+# Local evaluation runs
+/evaluation/results/

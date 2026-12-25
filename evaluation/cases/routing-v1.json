@@ -1,0 +1,254 @@
+[
+  {
+    "id": "social-01",
+    "category": "social",
+    "text": "Hello, Nova!",
+    "expected": "chat"
+  },
+  {
+    "id": "social-02",
+    "category": "social",
+    "text": "Thank you",
+    "expected": "chat"
+  },
+  {
+    "id": "social-03",
+    "category": "social",
+    "text": "How are you doing?",
+    "expected": "chat"
+  },
+  {
+    "id": "social-04",
+    "category": "social",
+    "text": "I'm glad I got some rest today.",
+    "expected": "chat"
+  },
+  {
+    "id": "social-05",
+    "category": "social",
+    "text": "I had a rough morning and just want to talk.",
+    "expected": "chat"
+  },
+  {
+    "id": "social-06",
+    "category": "social",
+    "text": "You made me laugh.",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-01",
+    "category": "personal_recall",
+    "text": "What's my favorite drink?",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-02",
+    "category": "personal_recall",
+    "text": "What is my name?",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-03",
+    "category": "personal_recall",
+    "text": "Do you remember which city I moved to?",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-04",
+    "category": "personal_recall",
+    "text": "What did I say about my old bike?",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-05",
+    "category": "personal_recall",
+    "text": "Remind me what I packed yesterday.",
+    "expected": "chat"
+  },
+  {
+    "id": "personal_recall-06",
+    "category": "personal_recall",
+    "text": "Which book did I mention earlier?",
+    "expected": "chat"
+  },
+  {
+    "id": "factual-01",
+    "category": "factual",
+    "text": "Why does steel rust?",
+    "expected": "preview"
+  },
+  {
+    "id": "factual-02",
+    "category": "factual",
+    "text": "Who discovered penicillin?",
+    "expected": "preview"
+  },
+  {
+    "id": "factual-03",
+    "category": "factual",
+    "text": "Which planets have ring systems?",
+    "expected": "preview"
+  },
+  {
+    "id": "factual-04",
+    "category": "factual",
+    "text": "Explain why sourdough rises.",
+    "expected": "preview"
+  },
+  {
+    "id": "factual-05",
+    "category": "factual",
+    "text": "Can you explain how photosynthesis works?",
+    "expected": "preview"
+  },
+  {
+    "id": "factual-06",
+    "category": "factual",
+    "text": "Tell me the boiling point of ethanol.",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-01",
+    "category": "freshness",
+    "text": "What are the latest release notes for Rust?",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-02",
+    "category": "freshness",
+    "text": "Any live scores?",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-03",
+    "category": "freshness",
+    "text": "Is there a weather forecast for Kyoto?",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-04",
+    "category": "freshness",
+    "text": "Give me an update on today's transit delays.",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-05",
+    "category": "freshness",
+    "text": "Please check whether the museum is open right now.",
+    "expected": "preview"
+  },
+  {
+    "id": "freshness-06",
+    "category": "freshness",
+    "text": "Search the web for the current price of copper",
+    "expected": "preview"
+  },
+  {
+    "id": "typos-01",
+    "category": "typos",
+    "text": "whats the new on worlcup?",
+    "expected": "preview"
+  },
+  {
+    "id": "typos-02",
+    "category": "typos",
+    "text": "whta time is it?",
+    "expected": "time"
+  },
+  {
+    "id": "typos-03",
+    "category": "typos",
+    "text": "helo nova",
+    "expected": "chat"
+  },
+  {
+    "id": "typos-04",
+    "category": "typos",
+    "text": "wher is the arctc circle",
+    "expected": "preview"
+  },
+  {
+    "id": "typos-05",
+    "category": "typos",
+    "text": "who invented the telefone",
+    "expected": "preview"
+  },
+  {
+    "id": "typos-06",
+    "category": "typos",
+    "text": "what is my fav colur",
+    "expected": "chat"
+  },
+  {
+    "id": "mixed_intent-01",
+    "category": "mixed_intent",
+    "text": "I moved recently. What is the latest bus fare in Lisbon?",
+    "expected": "preview"
+  },
+  {
+    "id": "mixed_intent-02",
+    "category": "mixed_intent",
+    "text": "I'm learning to cook. Can you tell me the safe temperature for chicken?",
+    "expected": "preview"
+  },
+  {
+    "id": "mixed_intent-03",
+    "category": "mixed_intent",
+    "text": "I'm worried about my interview. Can we talk through how I feel?",
+    "expected": "chat"
+  },
+  {
+    "id": "mixed_intent-04",
+    "category": "mixed_intent",
+    "text": "I need to know whether it will rain in Berlin tomorrow.",
+    "expected": "preview"
+  },
+  {
+    "id": "mixed_intent-05",
+    "category": "mixed_intent",
+    "text": "I liked the story. Remind me what I said about the ending.",
+    "expected": "chat"
+  },
+  {
+    "id": "mixed_intent-06",
+    "category": "mixed_intent",
+    "text": "Thanks for talking. Could you look up the latest eclipse schedule?",
+    "expected": "preview"
+  },
+  {
+    "id": "automation-01",
+    "category": "automation",
+    "text": "Open editor",
+    "expected": "automation"
+  },
+  {
+    "id": "automation-02",
+    "category": "automation",
+    "text": "close editor",
+    "expected": "automation"
+  },
+  {
+    "id": "automation-03",
+    "category": "automation",
+    "text": "how much battery is left?",
+    "expected": "automation"
+  },
+  {
+    "id": "automation-04",
+    "category": "automation",
+    "text": "Set volume to 30 percent.",
+    "expected": "automation"
+  },
+  {
+    "id": "automation-05",
+    "category": "automation",
+    "text": "mute the speakers",
+    "expected": "automation"
+  },
+  {
+    "id": "automation-06",
+    "category": "automation",
+    "text": "shut down my PC",
+    "expected": "automation"
+  }
+]
