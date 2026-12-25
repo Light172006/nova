@@ -39,8 +39,10 @@ _SEARCH = re.compile(
     re.I,
 )
 _FRESH = re.compile(
-    r"\b(?:latest|breaking news|weather (?:in|today|tomorrow|forecast)|news today|current (?:price|score|weather|news)|"
-    r"today['’]s (?:news|weather|headlines)|right now|live scores?)\b",
+    r"\b(?:latest|breaking news|weather (?:in|today|tomorrow|forecast)|news today|"
+    r"current (?:price|score|weather|news|box office|revenue|earnings|exchange rate)|"
+    r"today['’]s (?:news|weather|headlines)|right now|live scores?|so far|to date(?=\s*[?.!]*$)|"
+    r"as of (?:now|today)|(?:up\s*(?:to|till?)|until|till?)\s+now)\b",
     re.I,
 )
 _PERSONAL = re.compile(r"\b(?:my|mine|our|we|I|me|remember)\b", re.I)

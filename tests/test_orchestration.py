@@ -226,3 +226,42 @@ def test_unknown_city_uses_confirmed_web_fallback():
     app.respond("/confirm")
     app._research.assert_called_once_with("What is the current local time in an unknown city?")
     app.session.models.chat.generate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what is the income of avengers domesday uptill now?",
+        "How much has the film grossed up till now?",
+        "How many votes has the bill received so far?",
+        "What are its sales to date?",
+        "What's the exchange rate as of today?",
+        "What's the current box office for this movie?",
+    ],
+)
+def test_public_running_totals_preview_web_and_preserve_exact_question(question):
+    app = runtime()
+    app._research = Mock(return_value=Mock())
+    preview = app.respond(question)
+    assert preview.needs_followup
+    assert question in preview.result
+    app._research.assert_not_called()
+    app.session.models.chat.generate.assert_not_called()
+    app.respond("/confirm")
+    app._research.assert_called_once_with(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["What is my income so far?", "/chat What is the box office to date?", "How to date someone?"],
+)
+def test_freshness_does_not_override_local_intent(question):
+    assert route(question).action == "chat"
+
+
+def test_fresh_question_with_web_disabled_does_not_guess():
+    app = runtime(web=False, cloud=False)
+    result = app.respond("How much money has the film made uptill now?")
+    assert result.status == "error"
+    assert "Web research is disabled" in result.result
+    app.session.models.chat.generate.assert_not_called()
