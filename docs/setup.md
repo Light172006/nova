@@ -111,6 +111,19 @@ For standalone JSON output, run `python -m agents.web.agent`. Ask “What change
 
 Gemini receives the request and tool results. Tavily receives search terms. Wikipedia and fetched sites receive HTTP requests. Avoid sensitive input. The date tool defaults to Asia/Kolkata and accepts an IANA zone via `NOVA_TIMEZONE`.
 
+### Research-backed drafts
+
+With web research enabled and Ollama running, try:
+
+```text
+/draft latest Python 3.13 release notes | Short update for the engineering team
+/confirm
+```
+
+The first confirmation sends the query before the pipe to the web agent. The optional writing brief after the pipe stays on your machine. Ollama composes the draft from the returned findings, and Nova appends the research sources and caveats. If research yields no verified sources, Nova reports the problem.
+
+Read the full preview, then type `/confirm` again to get the approved text for copying and manual delivery. Use `/cancel` to discard either preview. Any other input expires the pending approval. To revise a draft, start a new `/draft` with an updated brief.
+
 ## Optional voice
 
 Complete local chat setup, then install the audio dependencies.
