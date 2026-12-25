@@ -109,3 +109,19 @@ def test_invalid_or_truncated_coding_response(monkeypatch, reason, content):
     mock_ollama(monkeypatch, LOCAL, response)
     with pytest.raises(ollama.ModelError):
         ollama.LocalChat(Settings()).propose_code([])
+
+
+@pytest.mark.parametrize("context,configured,budget,setting", [
+    (8192, 1024, 1024, "coding_max_new_tokens"),
+    (512, 1024, 256, "context_tokens"),
+    (8192, 1500, 1500, "coding_max_new_tokens"),
+])
+def test_coding_budget_reserves_context_and_reports_limiting_setting(
+    monkeypatch, context, configured, budget, setting,
+):
+    response = httpx.Response(200, json={"done_reason": "length"})
+    calls = mock_ollama(monkeypatch, LOCAL, response)
+    model = ollama.LocalChat(Settings(context_tokens=context, coding_max_new_tokens=configured))
+    with pytest.raises(ollama.ModelError, match=rf"{budget} tokens.*raise {setting}"):
+        model.propose_code([])
+    assert calls[1][1]["options"]["num_predict"] == budget

@@ -23,6 +23,7 @@ class Settings(BaseModel):
     memory_max_distance: float = Field(default=0.55, ge=0, le=2)
     automation: AutomationSettings = Field(default_factory=AutomationSettings)
     coding_workspace: str | None = Field(default=None, min_length=1)
+    coding_max_new_tokens: int = Field(default=1024, ge=1, le=8192)
     activity_enabled: bool = False
     activity_retention_days: int = Field(default=90, ge=1, le=3650)
     activity_summary_months: int = Field(default=24, ge=1, le=120)

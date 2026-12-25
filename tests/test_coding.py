@@ -193,3 +193,48 @@ def test_web_preview_replaces_pending_edit(tmp_path, workflow, monkeypatch):
     research.assert_called_once_with("Python release notes")
     assert not (tmp_path / "new.txt").exists()
     progress.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [200, 1024])
+def test_calculator_proposal_uses_coding_budget_and_waits_for_approval(tmp_path, monkeypatch, limit):
+    import httpx
+
+    calculator = (
+        "import operator\n\n"
+        "OPERATIONS = {'+': operator.add, '-': operator.sub, '*': operator.mul, "
+        "'/': operator.truediv}\n\n"
+        "def main():\n"
+        "    left, operation, right = input('Expression: ').split()\n"
+        "    print(OPERATIONS[operation](float(left), float(right)))\n\n"
+        "if __name__ == '__main__':\n"
+        "    main()\n"
+    )
+    coding_budgets = []
+
+    def post(url, **kwargs):
+        if url.endswith("/show"):
+            return httpx.Response(200, json={"details": {"family": "gemma2"}})
+        budget = kwargs["json"]["options"]["num_predict"]
+        coding_budgets.append(budget)
+        if budget < 500:
+            return httpx.Response(200, json={"done_reason": "length"})
+        return httpx.Response(200, json={
+            "done_reason": "stop", "message": {"content": json.dumps({"replacement": calculator})},
+        })
+
+    monkeypatch.setattr(httpx, "post", post)
+    settings = Settings(coding_workspace=str(tmp_path), coding_max_new_tokens=limit)
+    app = Orchestrator(ChatSession(ModelManager(settings)))
+    path = tmp_path / "app.py"
+
+    preview = app.respond("/code app.py | make a simple calculator")
+    assert coding_budgets == [limit]
+    assert not path.exists()
+    if limit == 200:
+        assert preview.status == "error" and "truncated" in preview.result
+        assert app.respond("/confirm").status == "error"
+        assert not path.exists()
+    else:
+        assert preview.needs_followup and "+import operator" in preview.result
+        assert app.respond("/confirm").status == "success"
+        assert path.read_text() == calculator

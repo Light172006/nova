@@ -252,3 +252,5 @@ Start with a disposable workspace. Put three lines in `notes.txt`, then try thes
 Each command shows a diff for review. Use `/cancel` to discard it or type `/confirm` as the next command to apply it. The terminal shows **Editing** or **Creating** during the write and **Task completed** after verification. Check that the first and third lines in `notes.txt` stayed the same and that `summary.txt` was created.
 
 Use inclusive line numbers for an existing file. For a new file, omit the range and use a relative path whose parent directory already exists. Ollama receives only the selected text, filename, and request. Nova streams unchanged bytes during the write and verifies the replacement and file size afterward. Run any project tests separately.
+
+Coding proposals default to 1,024 output tokens, capped at half of `context_tokens` to leave room for instructions and the selected source. Adjust `coding_max_new_tokens` for larger proposals. Chat replies use `max_new_tokens`. If Ollama reaches the coding limit, Nova discards the incomplete proposal.

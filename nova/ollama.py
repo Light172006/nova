@@ -88,6 +88,8 @@ class LocalChat:
         """Return a structured replacement while preserving its whitespace."""
         model = self.settings.local_model
         _check_local(model)
+        # Reserve context for the instructions and selected source text.
+        budget = min(self.settings.coding_max_new_tokens, self.settings.context_tokens // 2)
         data = _post(
             "chat", model, stream=False, messages=messages,
             format={
@@ -99,13 +101,20 @@ class LocalChat:
             options={
                 "temperature": 0,
                 "num_ctx": self.settings.context_tokens,
-                "num_predict": self.settings.max_new_tokens,
+                "num_predict": budget,
             },
         )
         message = data.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         if data.get("done_reason") == "length":
-            raise ModelError("The coding proposal was truncated. Request a smaller edit or raise max_new_tokens.")
+            limit = (
+                "context_tokens" if budget < self.settings.coding_max_new_tokens
+                else "coding_max_new_tokens"
+            )
+            raise ModelError(
+                f"The coding proposal was truncated after {budget} tokens. "
+                f"Request a smaller change or raise {limit} in your Nova config."
+            )
         try:
             parsed = json.loads(content) if isinstance(content, str) else None
         except ValueError:
