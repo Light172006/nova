@@ -29,6 +29,8 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 - After [enabling research](docs/setup.md#optional-web-research), use `/web Python 3.13 release notes` to send that query immediately.
 - Try “Search the web for Python 3.13 release notes”. Check the preview and type `/confirm` or `/cancel`. Any other input discards that preview and runs as a new request.
 
+- Use `/draft QUERY | BRIEF` to research a topic and prepare a sourced draft. Confirm the research, review the draft, then confirm again to get the approved text for copying. [Writing setup](docs/setup.md#research-backed-drafts)
+
 ## What works today
 
 | Run from the repository root | What it does | Requirements |

@@ -74,6 +74,10 @@ Each event has a stable ID, UTC timestamp and local calendar date. The journal f
 
 Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HTTP proxies, refuses redirects and rejects models marked remote by Ollama. This assumes a trusted local daemon. Users manage downloads explicitly with `ollama pull`. Web permissions apply to Nova's managed web provider. They do not sandbox individual tools, experiments, injected implementations or third-party downloads. Voice has separate asset requirements. See [setup](setup.md).
 
+### Writing workflow
+
+`/draft QUERY | BRIEF` shares the orchestrator’s single pending slot. The first confirmation runs the existing web agent on the query only. Local Ollama receives the research findings and brief in an isolated generation call, without conversation history or memory. Nova attaches the research citations and caveats to the returned body and holds that exact draft for a second confirmation. Approval returns the stored text for manual delivery. Optional activity history records the operation and outcome without storing the draft or query.
+
 ## Target design
 
 The following flow is planned for later phases.
