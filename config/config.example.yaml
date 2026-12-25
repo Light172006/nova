@@ -27,3 +27,6 @@ activity_summary_months: 24
 
 # Store explicit facts set through /profile.
 profile_enabled: false
+
+# Set to an existing absolute directory to enable /code locally.
+coding_workspace: null

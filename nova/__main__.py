@@ -45,7 +45,7 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         parser.error(str(exc.errors(include_input=False, include_url=False)))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         parser.error(f"Cannot read config or persona ({type(exc).__name__}). Check paths and YAML.")
-    runtime = Orchestrator(session)
+    runtime = Orchestrator(session, progress=lambda status: print(f"Nova: {status}", flush=True))
     speak = args.voice or (voice_default and not args.text)
     voice = VoiceIO(args.voice_model)
     if speak:

@@ -91,3 +91,21 @@ def test_local_intent_classifier(monkeypatch, label, expected):
     body = calls[1][1]
     assert body["messages"][-1] == {"role": "user", "content": "some input"}
     assert body["format"]["enum"] == [0, 1]
+
+
+def test_coding_response_preserves_whitespace(monkeypatch):
+    response = httpx.Response(200, json={"message": {"content": '{"replacement":"  line\\n"}'}})
+    calls = mock_ollama(monkeypatch, LOCAL, response)
+    model = ollama.LocalChat(Settings())
+    messages = [{"role": "user", "content": "selected range"}]
+    assert model.propose_code(messages) == "  line\n"
+    assert calls[1][1]["format"]["required"] == ["replacement"]
+    assert calls[1][1]["messages"] == messages
+
+
+@pytest.mark.parametrize("reason,content", [("length", '{"replacement":"line"}'), ("stop", "oops")])
+def test_invalid_or_truncated_coding_response(monkeypatch, reason, content):
+    response = httpx.Response(200, json={"done_reason": reason, "message": {"content": content}})
+    mock_ollama(monkeypatch, LOCAL, response)
+    with pytest.raises(ollama.ModelError):
+        ollama.LocalChat(Settings()).propose_code([])

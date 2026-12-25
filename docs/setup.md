@@ -231,3 +231,24 @@ python -m pytest -q
 ```
 
 The suite uses simulated model and network responses and a temporary Chroma store for the restart test. It does not qualify a Windows GPU, microphone, voice files or live API credentials. For a release, also run the manual checks above on the target machine.
+
+## Workspace coding
+
+Set an existing absolute directory in your Nova config to enable coding mode:
+
+```yaml
+coding_workspace: 'D:\Projects\sample'
+```
+
+Start with a disposable workspace. Put three lines in `notes.txt`, then try these commands one at a time:
+
+```text
+/code notes.txt:2-2 | Replace the selected line with "Phase 8 smoke test"
+/confirm
+/code summary.txt | Create a one-line summary for the smoke test
+/confirm
+```
+
+Each command shows a diff for review. Use `/cancel` to discard it or type `/confirm` as the next command to apply it. The terminal shows **Editing** or **Creating** during the write and **Task completed** after verification. Check that the first and third lines in `notes.txt` stayed the same and that `summary.txt` was created.
+
+Use inclusive line numbers for an existing file. For a new file, omit the range and use a relative path whose parent directory already exists. Ollama receives only the selected text, filename, and request. Nova streams unchanged bytes during the write and verifies the replacement and file size afterward. Run any project tests separately.
