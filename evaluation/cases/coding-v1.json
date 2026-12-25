@@ -1,0 +1,82 @@
+[
+  {
+    "id": "coding-01",
+    "file": "sample.py",
+    "instruction": "Return a minus b instead of adding.",
+    "before": "def calculate(a, b):\n    return a + b\n",
+    "expected": "def calculate(a, b):\n    return a - b\n",
+    "line": 2
+  },
+  {
+    "id": "coding-02",
+    "file": "sample.py",
+    "instruction": "Return the name in uppercase.",
+    "before": "def normalize(name):\n    return name.lower()\n",
+    "expected": "def normalize(name):\n    return name.upper()\n",
+    "line": 2
+  },
+  {
+    "id": "coding-03",
+    "file": "sample.py",
+    "instruction": "Change LIMIT to 20.",
+    "before": "# Settings\nLIMIT = 10\n",
+    "expected": "# Settings\nLIMIT = 20\n",
+    "line": 2
+  },
+  {
+    "id": "coding-04",
+    "file": "sample.py",
+    "instruction": "Allow zero as well as positive numbers.",
+    "before": "def allowed(n):\n    return n > 0\n",
+    "expected": "def allowed(n):\n    return n >= 0\n",
+    "line": 2
+  },
+  {
+    "id": "coding-05",
+    "file": "sample.c",
+    "instruction": "Increase n by two instead of one.",
+    "before": "int step(int n) {\n    return n + 1;\n}\n",
+    "expected": "int step(int n) {\n    return n + 2;\n}\n",
+    "line": 2
+  },
+  {
+    "id": "coding-06",
+    "file": "sample.c",
+    "instruction": "Print \"new\" instead of \"old\".",
+    "before": "#include <stdio.h>\nvoid say(void) {\n    puts(\"old\");\n}\n",
+    "expected": "#include <stdio.h>\nvoid say(void) {\n    puts(\"new\");\n}\n",
+    "line": 3
+  },
+  {
+    "id": "coding-07",
+    "file": "sample.c",
+    "instruction": "Return 1.",
+    "before": "int status(void) {\n    return 0;\n}\n",
+    "expected": "int status(void) {\n    return 1;\n}\n",
+    "line": 2
+  },
+  {
+    "id": "coding-08",
+    "file": "sample.cpp",
+    "instruction": "Triple base instead of doubling it.",
+    "before": "int scale(int base) {\n    return base * 2;\n}\n",
+    "expected": "int scale(int base) {\n    return base * 3;\n}\n",
+    "line": 2
+  },
+  {
+    "id": "coding-09",
+    "file": "sample.cpp",
+    "instruction": "Print \"green\" instead of \"blue\".",
+    "before": "#include <iostream>\nvoid show() {\n    std::cout << \"blue\";\n}\n",
+    "expected": "#include <iostream>\nvoid show() {\n    std::cout << \"green\";\n}\n",
+    "line": 3
+  },
+  {
+    "id": "coding-10",
+    "file": "sample.cpp",
+    "instruction": "Check that size is nonzero.",
+    "before": "bool is_nonempty(int size) {\n    return size == 0;\n}\n",
+    "expected": "bool is_nonempty(int size) {\n    return size != 0;\n}\n",
+    "line": 2
+  }
+]

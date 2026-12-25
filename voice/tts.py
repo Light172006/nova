@@ -2,7 +2,6 @@ import io
 import re
 import wave
 import numpy as np
-import sounddevice as sd
 from piper import PiperVoice
 from piper.config import SynthesisConfig
 
@@ -32,6 +31,8 @@ class TextToSpeech:
 
     def speak(self, text: str, speaker_id: int = None):
         """Non-streaming — whole reply synthesized before any audio plays."""
+        import sounddevice as sd
+
         wav_bytes = self._synthesize_wav_bytes(text, speaker_id)
         buf = io.BytesIO(wav_bytes)
         with wave.open(buf, "rb") as wav_file:
@@ -47,12 +48,22 @@ class TextToSpeech:
         time-to-first-sound from 'whole reply' to 'first sentence'.
         """
         syn_config = SynthesisConfig(speaker_id=speaker_id) if speaker_id is not None else None
-        sentences = split_sentences(text)
+        import sounddevice as sd
 
         with sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="int16") as stream:
-            for sentence in sentences:
-                for chunk in self.voice.synthesize(sentence, syn_config=syn_config):
-                    stream.write(chunk.audio_int16_array)
+            block_samples = max(1, self.sample_rate // 50)
+            try:
+                for chunk in self.audio_chunks(text, syn_config):
+                    for offset in range(0, len(chunk), block_samples):
+                        stream.write(chunk[offset:offset + block_samples])
+            except KeyboardInterrupt:
+                stream.abort()
+                raise
+
+    def audio_chunks(self, text: str, syn_config=None):
+        for sentence in split_sentences(text):
+            for chunk in self.voice.synthesize(sentence, syn_config=syn_config):
+                yield chunk.audio_int16_array
 
 
 def load_tts(config: dict) -> TextToSpeech:

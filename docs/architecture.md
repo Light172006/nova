@@ -116,3 +116,9 @@ The executor will validate arguments and check permissions at each step. Externa
 | Activity | SQLite events and daily, weekly and monthly summaries | Evaluate retention and coverage |
 
 Keep summary links to source events. Apply retention independently of summarization. Keep private context local unless sharing is explicitly authorized. See the [roadmap](roadmap.md) for release criteria.
+
+## Evaluation and interruption
+
+The local evaluation harness calls the same router, classifier, recall ranking, prompt builder, workspace editor and Ollama stream as the CLI. Labelled cases are versioned separately from per-run results. The harness has no dispatch path to web or Windows actions, and it uses isolated sessions and temporary files.
+
+Local chat collects Ollama response chunks into a single reply before committing conversation history. On Windows the console waits separately from the Ollama socket read. Interrupting that wait closes the dedicated client so an unfinished reply is discarded. Piper writes small audio blocks and aborts playback when interrupted. The CLI clears any pending confirmation after an interrupt. For a confirmed operation whose result did not return, the CLI reports an unknown outcome.

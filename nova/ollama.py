@@ -1,5 +1,9 @@
 """Local Ollama API. Do not follow redirects or inherit system HTTP proxies."""
 import json
+import os
+from contextlib import closing, suppress
+from queue import Empty, Queue
+from threading import Event, Thread
 
 import httpx
 
@@ -35,13 +39,53 @@ def _post(path: str, model: str, **payload) -> dict:
     return data
 
 
-def _check_local(model: str) -> None:
+def _check_local(model: str) -> dict:
     # Ollama can serve hosted models through the same loopback API.
     info = _post("show", model)
     if info.get("remote_host") or info.get("remote_model"):
         raise ModelError("Select a locally installed Ollama model. Hosted models are disabled.")
     if not info.get("details"):
         raise ModelError("Could not verify the installed Ollama model. Check ollama list.")
+    return info
+
+
+def thinking_options(info: dict) -> dict:
+    """Ask models advertising thinking to answer directly."""
+    thinking = info.get("thinking")
+    if isinstance(thinking, dict) and isinstance(values := thinking.get("values"), list):
+        return {"think": False} if any(value is not False for value in values) else {}
+    return {"think": False} if "thinking" in (info.get("capabilities") or []) else {}
+
+
+def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
+    options = {"json": {"model": model, "stream": True, **payload}}
+    if client is None:
+        stream = httpx.stream(
+            "POST", "http://127.0.0.1:11434/api/chat", **options,
+            trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+        )
+    else:
+        stream = client.stream("POST", "http://127.0.0.1:11434/api/chat", **options)
+    try:
+        with stream as response:
+            if not response.is_success:
+                raise ModelError(f"Ollama returned HTTP {response.status_code}. Check ollama list and the server log.")
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if not isinstance(chunk, dict) or "error" in chunk:
+                    raise ModelError("Unexpected Ollama response. Check the server log.")
+                yield chunk
+                if chunk.get("done") is True:
+                    return
+            raise ModelError("Ollama closed the stream before completing the reply.")
+    except httpx.TimeoutException as exc:
+        raise ModelError("Ollama timed out. Try a smaller model or a shorter session.") from exc
+    except httpx.HTTPError as exc:
+        raise ModelError("Lost the connection to Ollama during generation.") from exc
+    except ValueError as exc:
+        raise ModelError("Ollama returned invalid JSON. Check the service on port 11434.") from exc
 
 
 class LocalChat:
@@ -51,7 +95,7 @@ class LocalChat:
     def is_conversational(self, text: str) -> bool:
         """Only an affirmative local intent label may unlock ordinary chat."""
         model = self.settings.local_model
-        _check_local(model)
+        think = thinking_options(_check_local(model))
         instruction = (
             "Classify the user message. Output 1 only for social conversation, emotional "
             "support, personal disclosures or recall about the user's own life or earlier "
@@ -61,7 +105,7 @@ class LocalChat:
             "normally. For mixed or uncertain intent output 0. Do not answer the message."
         )
         data = _post(
-            "chat", model, stream=False,
+            "chat", model, **think, stream=False,
             messages=[{"role": "system", "content": instruction}, {"role": "user", "content": text}],
             format={"type": "integer", "enum": [0, 1]},
             options={"temperature": 0, "num_ctx": self.settings.context_tokens, "num_predict": 8},
@@ -72,9 +116,9 @@ class LocalChat:
     def select_source(self, prompt: str, count: int) -> int:
         """Constrain recall to an existing statement or an explicit abstention."""
         model = self.settings.local_model
-        _check_local(model)
+        think = thinking_options(_check_local(model))
         data = _post(
-            "chat", model, messages=[{"role": "user", "content": prompt}], stream=False,
+            "chat", model, **think, messages=[{"role": "user", "content": prompt}], stream=False,
             format={"type": "integer", "enum": list(range(count + 1))},
             options={"temperature": 0, "num_ctx": self.settings.context_tokens, "num_predict": 8},
         )
@@ -87,11 +131,11 @@ class LocalChat:
     def propose_code(self, messages: list[Message]) -> str:
         """Return a structured replacement while preserving its whitespace."""
         model = self.settings.local_model
-        _check_local(model)
+        think = thinking_options(_check_local(model))
         # Reserve context for the instructions and selected source text.
         budget = min(self.settings.coding_max_new_tokens, self.settings.context_tokens // 2)
         data = _post(
-            "chat", model, stream=False, messages=messages,
+            "chat", model, **think, stream=False, messages=messages,
             format={
                 "type": "object",
                 "properties": {"replacement": {"type": "string"}},
@@ -123,21 +167,68 @@ class LocalChat:
             raise ModelError("Ollama returned an invalid coding proposal. Try a smaller request.")
         return parsed["replacement"]
 
-    def generate(self, messages: list[Message]) -> str:
+    def stream_generation(self, messages: list[Message], *, client: httpx.Client | None = None):
         model = self.settings.local_model
-        _check_local(model)
-        data = _post(
-            "chat", model, messages=messages, stream=False,
+        think = thinking_options(_check_local(model))
+        return _chat_chunks(
+            model, client=client, messages=messages, **think,
             options={
                 "num_ctx": self.settings.context_tokens,
                 "num_predict": self.settings.max_new_tokens,
                 "temperature": 0.8, "top_p": 0.9,
             },
         )
-        message = data.get("message")
-        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+
+    def generate(self, messages: list[Message]) -> str:
+        if os.name == "nt":
+            return self._generate_windows(messages)
+        return self._collect_reply(messages)
+
+    def _generate_windows(self, messages: list[Message]) -> str:
+        # A blocked socket read on Windows can defer Ctrl+C. Keep the console
+        # thread on an interruptible wait and close the dedicated connection.
+        client = httpx.Client(
+            trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+        )
+        results: Queue[str | Exception] = Queue()
+        stopped = Event()
+
+        def request():
+            try:
+                result = self._collect_reply(messages, client=client)
+                results.put(result)
+            except Exception as exc:
+                results.put(exc)
+            finally:
+                stopped.set()
+
+        Thread(target=request, daemon=True).start()
+        try:
+            while True:
+                try:
+                    result = results.get(timeout=0.05)
+                except Empty:
+                    if stopped.is_set() and results.empty():
+                        raise ModelError("Ollama generation ended without a result.")
+                    continue
+                if isinstance(result, Exception):
+                    raise result
+                return result
+        finally:
+            with suppress(OSError, httpx.HTTPError):
+                client.close()
+
+    def _collect_reply(self, messages: list[Message], *, client: httpx.Client | None = None) -> str:
+        parts = []
+        with closing(self.stream_generation(messages, client=client)) as chunks:
+            for chunk in chunks:
+                message = chunk.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str):
+                    parts.append(content)
+        if not parts:
             raise ModelError("Ollama returned no chat message. Choose a chat model in config/config.yaml.")
-        return message["content"].strip()
+        return "".join(parts).strip()
 
 
 def embed(text: str) -> list[float]:

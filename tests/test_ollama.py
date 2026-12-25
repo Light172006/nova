@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import httpx
 import pytest
 
@@ -20,7 +22,13 @@ def mock_ollama(monkeypatch, *responses):
             raise response
         return response
 
+    @contextmanager
+    def stream(method, url, **kwargs):
+        assert method == "POST"
+        yield post(url, **kwargs)
+
     monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "stream", stream)
     return requests
 
 
@@ -34,7 +42,7 @@ def test_upgrade_existing_config(tmp_path):
 
 
 def test_chat_request(monkeypatch):
-    calls = mock_ollama(monkeypatch, LOCAL, httpx.Response(200, json={"message": {"content": " Hi "}}))
+    calls = mock_ollama(monkeypatch, LOCAL, httpx.Response(200, text='{"message":{"content":" Hi "}}\n{"done":true}\n'))
     session = ChatSession(ModelManager(Settings(local_model="llama3.2:3b", max_new_tokens=45)))
     assert session.respond("hello").result == "Hi"
     assert calls[0][1] == {"model": "llama3.2:3b"}
@@ -43,7 +51,7 @@ def test_chat_request(monkeypatch):
     assert body["model"] == "llama3.2:3b"
     assert body["messages"][0]["role"] == "system"
     assert body["messages"][1] == {"role": "user", "content": "hello"}
-    assert body["stream"] is False
+    assert body["stream"] is True and "think" not in body
     assert body["options"]["num_predict"] == 45
     assert body["options"]["num_ctx"] == 8192
 
@@ -125,3 +133,42 @@ def test_coding_budget_reserves_context_and_reports_limiting_setting(
     with pytest.raises(ollama.ModelError, match=rf"{budget} tokens.*raise {setting}"):
         model.propose_code([])
     assert calls[1][1]["options"]["num_predict"] == budget
+
+
+def test_thinking_model_uses_direct_answer_in_chat_and_selectors(monkeypatch):
+    info = httpx.Response(200, json={"details": {"family": "qwen3"}, "capabilities": ["completion", "thinking"]})
+    label = httpx.Response(200, json={"message": {"content": "1"}})
+    response = httpx.Response(200, text='{"message":{"content":"OK"}}\n{"done":true}\n')
+    calls = mock_ollama(monkeypatch, info, label, info, label, info, response)
+    chat = ollama.LocalChat(Settings(local_model="qwen3:1.7b"))
+    assert chat.is_conversational("hello")
+    assert chat.select_source("records", 2) == 1
+    assert chat.generate([]) == "OK"
+    assert all(payload["think"] is False for url, payload in calls if url.endswith("/chat"))
+
+
+def test_interrupted_stream_closes_without_returning_a_partial_reply(monkeypatch):
+    mock_ollama(monkeypatch, LOCAL)
+    cleaned_up = []
+
+    class Stream:
+        is_success = True
+
+        def iter_lines(self):
+            yield '{"message":{"content":"partial"}}'
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def interrupted(*_args, **_kwargs):
+        try:
+            yield Stream()
+        finally:
+            cleaned_up.append(True)
+
+    monkeypatch.setattr(httpx, "stream", interrupted)
+    session = ChatSession(ModelManager(Settings()))
+    original = session.history.copy()
+    with pytest.raises(KeyboardInterrupt):
+        session.respond("hello")
+    assert cleaned_up == [True]
+    assert session.history == original

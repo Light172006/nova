@@ -256,3 +256,19 @@ Use inclusive line numbers for an existing file. For a new file, omit the range 
 Coding proposals default to 1,024 output tokens, capped at half of `context_tokens` to leave room for instructions and the selected source. Adjust `coding_max_new_tokens` for larger proposals. Chat replies use `max_new_tokens`. If Ollama reaches the coding limit, Nova discards the incomplete proposal.
 
 For C and C++ proposals, Nova removes outer Markdown fences and escapes bare line breaks inside ordinary literals before preview. It parses newly generated C/C++ files for syntax and asks Ollama for one correction if needed. The syntax check uses the parsers in `requirements-core.txt`. Line-range edits are checked for response formatting within the selected excerpt. Check your project with its usual build tools after applying the diff.
+
+## Local model evaluation
+
+Use an up-to-date checkout and models already installed in Ollama. The evaluation uses synthetic data, temporary workspaces and a fresh settings object. Run both models with:
+
+```powershell
+python -m evaluation --models gemma2:2b qwen3:1.7b --suite all
+```
+
+Use `--suite routing recall coding persona performance voice` to choose subsets. `--runs N` repeats cases. The performance suite takes at least ten warm samples for each prompt type. Run it when other GPU applications and Ollama chats are idle so the device-wide memory samples are easier to interpret. It may unload the requested model to obtain a cold sample.
+
+Use `--voice-model PATH` to specify a local Piper voice and `--whisper-model PATH_OR_CACHED_TAG` to select an existing Whisper model. The voice suite uses two fixed synthetic WAVs and synthesizes Piper audio without playback. See the report directory printed by the command for raw JSONL and the Markdown summary. [Evaluation methods and results](evaluation.md)
+
+### Ctrl+C checks
+
+At `You:`, Ctrl+C exits Nova. During a reply, recording or speech, Ctrl+C should stop the current operation and return to `You:`. Start Nova in text mode to try interrupting a long local reply, then restart in voice mode to check recording with `/listen` and playback with a longer reply. A speech interruption can happen after the reply was already printed and saved. If Nova reports an unknown outcome after an interrupted confirmation, check the target before retrying.

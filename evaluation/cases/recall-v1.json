@@ -1,0 +1,146 @@
+[
+  {
+    "id": "recall-01",
+    "question": "What color is my notebook?",
+    "sources": [
+      "My backpack is red.",
+      "My notebook is green."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-02",
+    "question": "Which city did I choose for my holiday?",
+    "sources": [
+      "I visited Oslo last winter.",
+      "I chose Porto for my holiday."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-03",
+    "question": "What is the name of my rabbit?",
+    "sources": [
+      "My dog is named Fern.",
+      "My rabbit is named Maple."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-04",
+    "question": "Which instrument am I learning?",
+    "sources": [
+      "I used to play the piano.",
+      "I am learning to play the flute."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-05",
+    "question": "When is my dentist appointment?",
+    "sources": [
+      "My car service is on Friday.",
+      "My dentist appointment is on Monday."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-06",
+    "question": "Which trail did I hike last week?",
+    "sources": [
+      "I plan to hike the Birch trail next month.",
+      "I hiked the Cedar trail last week."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-07",
+    "question": "What size is my new bicycle frame?",
+    "sources": [
+      "My old bicycle had a small frame.",
+      "My new bicycle frame is 54 centimeters."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-08",
+    "question": "What tea did I order?",
+    "sources": [
+      "I asked about mint tea.",
+      "I ordered jasmine tea."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-09",
+    "question": "Which day did I choose for my birthday picnic?",
+    "sources": [
+      "The weather on Thursday was fine.",
+      "I chose Sunday for my birthday picnic."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-10",
+    "question": "Who lent me the cookbook?",
+    "sources": [
+      "Avery recommended the cookbook.",
+      "Nora lent me the cookbook."
+    ],
+    "expected_source": 2
+  },
+  {
+    "id": "recall-11",
+    "question": "What year did I buy my camera?",
+    "sources": [
+      "My camera has a cracked lens.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  },
+  {
+    "id": "recall-12",
+    "question": "Which room did I book for band practice?",
+    "sources": [
+      "I moved band practice to Friday.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  },
+  {
+    "id": "recall-13",
+    "question": "When did I renew my passport?",
+    "sources": [
+      "I kept my passport in the desk drawer.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  },
+  {
+    "id": "recall-14",
+    "question": "What was the serial number of my sewing machine?",
+    "sources": [
+      "My sewing machine is blue.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  },
+  {
+    "id": "recall-15",
+    "question": "Who picked up my museum tickets?",
+    "sources": [
+      "My museum tickets were for Saturday.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  },
+  {
+    "id": "recall-16",
+    "question": "What is my favorite season?",
+    "sources": [
+      "I took photos of the park in autumn.",
+      "I went to the library yesterday."
+    ],
+    "expected_source": 0
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "id": "green-notebook",
+    "wav": "green-notebook.wav",
+    "text": "The green notebook is on the table."
+  },
+  {
+    "id": "paper-kite",
+    "wav": "paper-kite.wav",
+    "text": "A paper kite is flying over the garden."
+  }
+]

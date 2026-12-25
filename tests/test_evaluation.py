@@ -74,3 +74,81 @@ def test_routing_pilot_through_local_http(tmp_path, monkeypatch, capsys, mode):
         assert "/api/chat" not in calls
         assert {row["status"] for row in classified} == {"not run"}
         assert "not run" in capsys.readouterr().out
+
+
+def test_recall_data_keeps_expected_sources_after_ranking():
+    from evaluation.quality import load_cases, recall_case
+
+    cases = load_cases("recall")
+    assert len(cases) >= 15
+    for case in cases:
+        seen = []
+
+        class Chat:
+            def select_source(self, prompt, count):
+                seen.append(count)
+                if case["expected_source"]:
+                    expected = case["sources"][case["expected_source"] - 1]
+                    return next(json.loads(line)["source"] for line in prompt.splitlines()[2:]
+                                if json.loads(line)["quote"] == expected)
+                return 0
+
+        assert recall_case(Chat(), case, None)["outcome"] == "correct"
+        assert len(seen) == 1
+
+
+def test_coding_suite_applies_exact_fixture_edits(tmp_path):
+    from unittest.mock import Mock
+
+    from evaluation.quality import coding_case, load_cases
+
+    cases = load_cases("coding")
+    assert {row["file"].split(".")[-1] for row in cases} == {"py", "c", "cpp"}
+    assert len(cases) >= 10
+    for case in cases:
+        chat = Mock()
+        chat.propose_code.return_value = case["expected"].splitlines(keepends=True)[case["line"] - 1]
+        assert coding_case(chat, case, tmp_path)["outcome"] == "correct"
+        assert not list(tmp_path.iterdir())
+
+
+def test_persona_sheet_blinds_models_and_uses_all_turns(tmp_path):
+    from unittest.mock import Mock
+
+    from evaluation.quality import blind_sheet, load_cases, persona_case
+    from nova.settings import Settings
+
+    data = load_cases("persona")
+    assert len(data) == 3 and all(len(case["turns"]) == 30 for case in data)
+    rows = []
+    for tag in ("gemma2:2b", "qwen3:1.7b"):
+        chat = Mock(settings=Settings(local_model=tag))
+        chat.generate.return_value = f"I am {tag}."
+        case = data[0]
+        rows.append({"model": tag, "id": case["id"], "run": 1, "status": "measured",
+                     **persona_case(chat, case, tmp_path)})
+        assert chat.generate.call_count == 30
+    assert blind_sheet(rows, tmp_path)
+    sheet = (tmp_path / "persona-blind.csv").read_text(encoding="utf-8-sig")
+    assert "Answer 1,Answer 2" in sheet
+    assert "gemma" not in sheet and "qwen" not in sheet
+    key, = json.loads((tmp_path / "persona-key.json").read_text(encoding="utf-8"))
+    assert set(key["answer_order"]) == {"gemma2:2b", "qwen3:1.7b"}
+
+
+def test_performance_collects_stream_duration_and_counts():
+    from types import SimpleNamespace
+
+    from evaluation.performance import _generate
+
+    chat = SimpleNamespace(stream_generation=lambda _messages: (
+        chunk for chunk in (
+            {"message": {"thinking": "not a visible token"}},
+            {"message": {"content": "a"}},
+            {"done": True, "eval_count": 20, "eval_duration": 500_000_000, "load_duration": 123},
+        )
+    ))
+    result = _generate(chat, "Synthetic prompt")
+    assert 0 <= result["first_token_s"] <= result["wall_s"]
+    assert result["tokens_per_s"] == 40
+    assert result["ollama"]["load_duration"] == 123
