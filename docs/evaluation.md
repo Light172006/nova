@@ -18,9 +18,11 @@ The deterministic section reports direct decisions and deferrals separately. The
 | --- | --- |
 | Deterministic router | 42 synthetic cases. 24 direct decisions matched their labels, and 18 deferred to the classifier. |
 | Deterministic direction errors | 0 local intents routed to web preview and 0 external questions routed to local chat among direct decisions. |
-| Live `gemma2:2b` classifier | **Not run.** Ollama was unreachable in the Linux environment. |
+| Live `gemma2:2b` classifier | 13/18 correct on Windows. Five local intents went to web preview, and zero external questions went to local chat. All 18 deferred cases were measured once. |
 | Harness integration | The test double exercised local inventory, hosted-model rejection, production classifier requests, and both report formats. It supplies no measured model scores. |
-| Remaining suites and laptop measurements | **Not run.** Held for later checkpoints. No latency, VRAM, voice timing, or default-model recommendation is available yet. |
+| Other suites and hardware metrics | **Not run.** No latency, peak VRAM, voice timing, or default-model recommendation is available yet. |
+
+The Windows run used commit `067544a`, Python 3.12.10, Ollama 0.40.8, and an NVIDIA GeForce RTX 4050 Laptop GPU with driver 610.88. The model was Gemma 2 2B Q4_0 at digest `8ccf136fdd5298f3ffe2d69862750ea7fb56555fa4d5b18c04e3fa4d82ee09d7`. The uploaded JSONL matched the versioned case file. Gemma kept 5 of 10 expected-local cases local and routed all 8 expected-external cases to preview. The five local misses were four personal recall questions and the misspelled greeting “helo nova.” The fixture evaluated preview decisions only. It made no web requests.
 
 ## Interruption baseline
 
