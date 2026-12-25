@@ -1,6 +1,7 @@
 """Route conversation and research while keeping external calls behind consent."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from .automation import Automation, Command, PendingAction, automation_command
 from .chat import ChatSession
+from .coding import CodeRequest, CodingError, PendingEdit, WorkspaceEditor
 from .contracts import AgentResponse
 from .identity import question_key, stated_fact
 from .local_history import LocalHistory
@@ -23,6 +25,7 @@ HELP = """Chat normally, or ask a knowledge question to preview web research.
 /web QUERY   Research online with configured permissions
 /draft QUERY | BRIEF   Research a topic and preview a sourced draft (brief optional)
 /confirm     Execute the pending action
+/code PATH[:START-END] | REQUEST   Preview a local file change
 /cancel      Discard the pending action
 /time  /date Show the local clock or date
 /open NAME   Open a configured app or folder
@@ -115,6 +118,7 @@ class Plan:
         "web",
         "draft_preview",
         "draft_research",
+        "code",
         "preview",
         "time",
         "date",
@@ -153,6 +157,8 @@ def route(text: str) -> Plan:
         if len(parts) == 1:
             return Plan("invalid", f"Usage: {command} <text>")
         return Plan("web" if command == "/web" else "chat", parts[1])
+    if command == "/code":
+        return Plan("code", parts[1] if len(parts) == 2 else "")
     if command == "/draft":
         query, separator, brief = (parts[1] if len(parts) == 2 else "").partition("|")
         if not query.strip() or (separator and not brief.strip()):
@@ -231,9 +237,11 @@ def render_web(response: "WebAgentResponse", *, body: str | None = None) -> Agen
 
 
 class Orchestrator:
-    def __init__(self, session: ChatSession):
+    def __init__(self, session: ChatSession, *, progress: Callable[[str], None] | None = None):
         self.session = session
-        self.pending: str | PendingAction | DraftRequest | DraftPreview | None = None
+        self.pending: str | PendingAction | DraftRequest | DraftPreview | PendingEdit | None = None
+        self.editor = WorkspaceEditor(session.models.settings.coding_workspace)
+        self.progress = progress if progress is not None else lambda _: None
         self.automation = Automation(session.models.settings.automation)
         self.history_store = LocalHistory(session.models.settings)
         self.awaiting_city = False
@@ -280,6 +288,29 @@ class Orchestrator:
             return reply("Ollama returned an empty draft. Try /draft again.", error=True)
         return render_web(research, body=body)
 
+    def _preview_edit(self, argument: str) -> AgentResponse[str]:
+        try:
+            request = CodeRequest.parse(argument)
+            edit = self.editor.propose(request, self.session.models.chat)
+            preview = edit.preview()
+        except (CodingError, ModelError) as exc:
+            return reply(str(exc), error=True)
+        except UnicodeError:
+            return reply("Coding mode requires valid UTF-8 text in the selected range.", error=True)
+        except OSError:
+            return reply("Could not access the coding workspace or file. Check the path and permissions.", error=True)
+        self.pending = edit
+        return reply(f"{preview}\n\nUse /confirm to apply this change, or /cancel.", followup=True)
+
+    def _apply_edit(self, edit: PendingEdit) -> AgentResponse[str]:
+        try:
+            result = reply(self.editor.apply(edit, self.progress))
+        except CodingError as exc:
+            result = reply(str(exc), error=True)
+        except OSError:
+            result = reply("Could not apply the file change. Check file access and workspace permissions.", error=True)
+        return self.history_store.record("coding", "create" if edit.original is None else "edit", result)
+
     def respond(self, text: str) -> AgentResponse[str]:
         plan = route(text)
         pending, self.pending = self.pending, None
@@ -299,6 +330,8 @@ class Orchestrator:
             if isinstance(pending, PendingAction):
                 result = self.automation.execute(pending)
                 return self.history_store.record("automation", pending.action, result)
+            if isinstance(pending, PendingEdit):
+                return self._apply_edit(pending)
             if isinstance(pending, DraftPreview):
                 return pending.result.model_copy(update={"needs_followup": False})
             if isinstance(pending, DraftRequest):
@@ -308,11 +341,15 @@ class Orchestrator:
         if plan.action == "cancel":
             if isinstance(pending, PendingAction):
                 return reply("Windows action cancelled.")
+            if isinstance(pending, PendingEdit):
+                return reply("File change cancelled.")
             if isinstance(pending, (DraftPreview, DraftRequest)):
                 return reply("Draft workflow cancelled.")
             return reply("Query cancelled." if pending else "No pending query.")
         if plan.action == "invalid":
             return reply(plan.text, error=True)
+        if plan.action == "code":
+            return self._preview_edit(plan.text)
         if plan.action == "activity":
             return self.history_store.activity(plan.text)
         if plan.action == "profile":

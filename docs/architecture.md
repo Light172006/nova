@@ -78,6 +78,10 @@ Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HT
 
 `/draft QUERY | BRIEF` shares the orchestrator’s single pending slot. The first confirmation runs the existing web agent on the query only. Local Ollama receives the research findings and brief in an isolated generation call, without conversation history or memory. Nova attaches the research citations and caveats to the returned body and holds that exact draft for a second confirmation. Approval returns the stored text for manual delivery. Optional activity history records the operation and outcome without storing the draft or query.
 
+### Coding workflow
+
+`/code` shares the pending slot with web research, Windows automation, and writing. It validates the path against the configured workspace and sends only the selected UTF-8 excerpt to local Ollama. Nova turns the returned replacement into its own diff. On confirmation, it rechecks the file snapshot, stages the exact reviewed change in the same directory, and atomically publishes it. New-file publication fails if the destination has appeared in the meantime. Nova verifies the replacement bytes and expected size before reporting completion. Optional activity history records the action and outcome.
+
 ## Target design
 
 The following flow is planned for later phases.

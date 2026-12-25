@@ -1,4 +1,6 @@
 """Local Ollama API. Do not follow redirects or inherit system HTTP proxies."""
+import json
+
 import httpx
 
 from .contracts import Message
@@ -81,6 +83,45 @@ class LocalChat:
         if isinstance(choice, str) and choice.strip() in {str(i) for i in range(count + 1)}:
             return int(choice)
         return 0
+
+    def propose_code(self, messages: list[Message]) -> str:
+        """Return a structured replacement while preserving its whitespace."""
+        model = self.settings.local_model
+        _check_local(model)
+        # Reserve context for the instructions and selected source text.
+        budget = min(self.settings.coding_max_new_tokens, self.settings.context_tokens // 2)
+        data = _post(
+            "chat", model, stream=False, messages=messages,
+            format={
+                "type": "object",
+                "properties": {"replacement": {"type": "string"}},
+                "required": ["replacement"],
+                "additionalProperties": False,
+            },
+            options={
+                "temperature": 0,
+                "num_ctx": self.settings.context_tokens,
+                "num_predict": budget,
+            },
+        )
+        message = data.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if data.get("done_reason") == "length":
+            limit = (
+                "context_tokens" if budget < self.settings.coding_max_new_tokens
+                else "coding_max_new_tokens"
+            )
+            raise ModelError(
+                f"The coding proposal was truncated after {budget} tokens. "
+                f"Request a smaller change or raise {limit} in your Nova config."
+            )
+        try:
+            parsed = json.loads(content) if isinstance(content, str) else None
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("replacement"), str):
+            raise ModelError("Ollama returned an invalid coding proposal. Try a smaller request.")
+        return parsed["replacement"]
 
     def generate(self, messages: list[Message]) -> str:
         model = self.settings.local_model

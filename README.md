@@ -30,6 +30,7 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 - Try “Search the web for Python 3.13 release notes”. Check the preview and type `/confirm` or `/cancel`. Any other input discards that preview and runs as a new request.
 
 - Use `/draft QUERY | BRIEF` to research a topic and prepare a sourced draft. Confirm the research, review the draft, then confirm again to get the approved text for copying. [Writing setup](docs/setup.md#research-backed-drafts)
+- Use `/code PATH:START-END | REQUEST` to preview a local edit, or omit the range to propose a new file. [Coding setup](docs/setup.md#workspace-coding)
 
 ## What works today
 
