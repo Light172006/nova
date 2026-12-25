@@ -1,4 +1,4 @@
-"""Fixed text workflows. Only an explicit web request can leave local chat."""
+"""Route conversation and research while keeping external calls behind consent."""
 
 import re
 from dataclasses import dataclass
@@ -10,13 +10,14 @@ from zoneinfo import ZoneInfo, available_timezones
 from .automation import Automation, Command, PendingAction, automation_command
 from .chat import ChatSession
 from .contracts import AgentResponse
+from .identity import question_key, stated_fact
 from .local_history import LocalHistory
 from .models import ModelError
 
 if TYPE_CHECKING:
     from agents.web.schemas import WebAgentResponse
 
-HELP = """Ask a question to chat locally.
+HELP = """Chat normally, or ask a knowledge question to preview web research.
 /listen      Record one message
 /chat TEXT   Force local chat
 /web QUERY   Research online with configured permissions
@@ -36,16 +37,24 @@ HELP = """Ask a question to chat locally.
 
 _SEARCH = re.compile(
     r"^(?:please\s+)?(?:search (?:the )?(?:web|internet)(?: for)?|look up online|research online)\s+(.+)$",
-    re.I,
+    re.IGNORECASE,
 )
 _FRESH = re.compile(
     r"\b(?:latest|breaking news|weather (?:in|today|tomorrow|forecast)|news today|"
     r"current (?:price|score|weather|news|box office|revenue|earnings|exchange rate)|"
     r"today['’]s (?:news|weather|headlines)|right now|live scores?|so far|to date(?=\s*[?.!]*$)|"
     r"as of (?:now|today)|(?:up\s*(?:to|till?)|until|till?)\s+now)\b",
-    re.I,
+    re.IGNORECASE,
 )
-_PERSONAL = re.compile(r"\b(?:my|mine|our|we|I|me|remember)\b", re.I)
+_PERSONAL = re.compile(r"\b(?:my|mine|our|we|I|me|remember)\b", re.IGNORECASE)
+
+
+_SOCIAL = re.compile(
+    r"(?:(?:hi+|hey|hello|thanks|thank you|good (?:morning|evening|night))(?:,? nova)?|"
+    r"how are you(?: doing)?|how['’]?s it going|how is it going|what['’]?s up)"
+)
+_PUBLIC_QUESTION = re.compile(r"^(?:what(?:['’]?s)?|when|where|who|why|how|which)\b")
+_DIALOGUE_REFERENCE = re.compile(r"\b(?:you|your|us)\b", re.IGNORECASE)
 
 
 _CLOCK_QUESTIONS = ("what time is it", "what is the time", "whats the time")
@@ -101,6 +110,7 @@ def _clock_request(text: str) -> str | None:
 class Plan:
     action: Literal[
         "chat",
+        "classify",
         "web",
         "preview",
         "time",
@@ -168,9 +178,13 @@ def route(text: str) -> Plan:
     search = _SEARCH.match(text)
     if search:
         return Plan("preview", search[1])
-    if _FRESH.search(text) and not _PERSONAL.search(text):
+    if _SOCIAL.fullmatch(simple) or question_key(text) or stated_fact(text):
+        return Plan("chat", text)
+    if not _PERSONAL.search(text) and (
+        _FRESH.search(text) or (_PUBLIC_QUESTION.match(simple) and not _DIALOGUE_REFERENCE.search(text))
+    ):
         return Plan("preview", text)
-    return Plan("chat", text)
+    return Plan("classify", text)
 
 
 def reply(text: str, *, error=False, followup=False) -> AgentResponse[str]:
@@ -181,6 +195,8 @@ def reply(text: str, *, error=False, followup=False) -> AgentResponse[str]:
 
 def render_web(response: "WebAgentResponse") -> AgentResponse[str]:
     result = response.result
+    if response.status != "error" and not result.sources:
+        return reply("Research returned no verified source for this answer. Try a more specific query.", error=True)
     lines = [result.summary, *(f"- {point}" for point in result.key_points)]
     if result.caveats:
         lines.append(f"Caveats: {result.caveats}")
@@ -218,7 +234,7 @@ class Orchestrator:
         plan = route(text)
         pending, self.pending = self.pending, None
         awaiting_city, self.awaiting_city = self.awaiting_city, False
-        if awaiting_city and plan.action == "chat" and not text.strip().startswith("/"):
+        if awaiting_city and plan.action in {"chat", "classify", "preview"} and not text.strip().startswith("/"):
             place = text.lower().strip().rstrip("?.!").removeprefix("in ").strip()
             names, cities = _time_zone_names()
             if (
@@ -287,7 +303,7 @@ class Orchestrator:
             plan = Plan("preview", f"What is the current local time in {plan.text}?")
         if plan.action == "date":
             return reply(datetime.now().strftime("%A, %d %B %Y"))
-        if plan.action == "chat" and not text.lstrip().startswith("/"):
+        if plan.action in {"chat", "classify", "preview"} and not text.lstrip().startswith("/"):
             name = text.strip().rstrip("?.!").casefold()
             if name in self.automation.routines:
                 plan = Plan("automation", command=Command("routine", name))
@@ -296,9 +312,19 @@ class Orchestrator:
             if self.pending is None:
                 return self.history_store.record("automation", plan.command.action, result)
             return result
-        if plan.action == "chat":
+        if plan.action in {"chat", "classify"}:
             profile_answer = self.history_store.answer_profile_question(plan.text)
-            return profile_answer if profile_answer is not None else self.session.respond(plan.text)
+            if profile_answer is not None:
+                return profile_answer
+            if plan.action == "chat":
+                return self.session.respond(plan.text)
+            try:
+                local = self.session.models.chat.is_conversational(plan.text)
+            except ModelError:
+                local = False
+            if local is True:
+                return self.session.respond(plan.text)
+            plan = Plan("preview", plan.text)
 
         settings = self.session.models.settings
         if not (settings.allow_web and settings.allow_cloud):

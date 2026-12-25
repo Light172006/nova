@@ -82,3 +82,12 @@ def test_source_selection_is_constrained(monkeypatch, output, expected):
     assert ModelManager(Settings()).chat.select_source("records", 2) == expected
     assert calls[1][1]["format"] == {"type": "integer", "enum": [0, 1, 2]}
     assert calls[1][1]["options"]["temperature"] == 0
+
+
+@pytest.mark.parametrize("label,expected", [("1", True), ("0", False), ("chat", False), ("", False)])
+def test_local_intent_classifier(monkeypatch, label, expected):
+    calls = mock_ollama(monkeypatch, LOCAL, httpx.Response(200, json={"message": {"content": label}}))
+    assert ollama.LocalChat(Settings()).is_conversational("some input") is expected
+    body = calls[1][1]
+    assert body["messages"][-1] == {"role": "user", "content": "some input"}
+    assert body["format"]["enum"] == [0, 1]

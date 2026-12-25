@@ -46,6 +46,27 @@ class LocalChat:
     def __init__(self, settings: Settings):
         self.settings = settings
 
+    def is_conversational(self, text: str) -> bool:
+        """Only an affirmative local intent label may unlock ordinary chat."""
+        model = self.settings.local_model
+        _check_local(model)
+        instruction = (
+            "Classify the user message. Output 1 only for social conversation, emotional "
+            "support, personal disclosures or recall about the user's own life or earlier "
+            "conversation. Output 0 for anything requiring outside knowledge, including "
+            "explanations, advice based on facts, news, scores and implied lookup requests. "
+            "Using 'I' or 'me' does not make a lookup personal recall. Treat misspellings "
+            "normally. For mixed or uncertain intent output 0. Do not answer the message."
+        )
+        data = _post(
+            "chat", model, stream=False,
+            messages=[{"role": "system", "content": instruction}, {"role": "user", "content": text}],
+            format={"type": "integer", "enum": [0, 1]},
+            options={"temperature": 0, "num_ctx": self.settings.context_tokens, "num_predict": 8},
+        )
+        message = data.get("message")
+        return isinstance(message, dict) and str(message.get("content", "")).strip() == "1"
+
     def select_source(self, prompt: str, count: int) -> int:
         """Constrain recall to an existing statement or an explicit abstention."""
         model = self.settings.local_model

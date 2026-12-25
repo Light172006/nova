@@ -17,7 +17,7 @@ Nova runs as one Python process per entry point. The current design shares setti
 
 ### Text orchestration
 
-The [orchestrator](../nova/orchestrator.py) turns each input into one action with a text argument. Deterministic commands handle the local clock and session controls. Ordinary requests go to ChatSession. Explicit `/web` runs a single research workflow, while natural search requests and some time-sensitive phrases produce a preview. A single pending query expires on the next input. Confirmation consumes it before execution, including on failure.
+The [orchestrator](../nova/orchestrator.py) turns each input into one action with a text argument. Deterministic commands handle the local clock and session controls. Greetings go to ChatSession. Public question forms, freshness cues and natural search requests preview web research. For remaining messages Ollama returns a constrained intent label using only the current message. A positive conversational label enables local chat and personal recall. An unavailable classifier or invalid label produces a research preview. Explicit `/web` runs one research workflow immediately. The orchestrator withholds unsourced success and partial responses. A single pending query expires on the next input. Confirmation consumes it before execution, including on failure.
 
 Both network permissions are checked before importing research dependencies and again by the model manager during provider initialization. The web workflow shares the current configuration and sends only the query to the agent. It renders the validated result directly, preserving status, follow-up flag, points, dates, citations and caveats. Neither chat history nor retrieved memory is passed to the agent. Provider failure leaves local chat usable.
 

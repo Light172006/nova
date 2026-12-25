@@ -103,7 +103,7 @@ Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config
 
 Run `python -m nova` in the repository root. Type `/web What changed in Python 3.13?` to submit the query immediately. Check the summary, key points, publication dates, source links and caveats. A partial answer carries a visible label. Web requests omit local history, retrieved memories and the persona. Web answers stay outside local memory, so include the subject again in follow-up searches.
 
-Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Selected current-events phrases also trigger previews. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
+Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Public information questions also trigger previews, including questions about stable facts. For ambiguous messages Ollama classifies intent locally. An unavailable classifier or an unrecognized label leads to a preview. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
 
 To check failure recovery, start with either permission disabled and try `/web test`. Expect a permission message. Then use `/time` or `/chat hello` in the same session. When research is enabled, a batch exceeding five tool calls or three page fetches in a single request stops the research. Try narrowing the query.
 
