@@ -274,12 +274,14 @@ def test_path_and_handle_metadata_can_differ(tmp_path, workflow, monkeypatch):
 def test_c_family_preview_and_write_remove_model_formatting(tmp_path, workflow, path, language, source, expected):
     app, model, _ = workflow
     fence = chr(96) * 3
-    model.propose_code.return_value = f"{fence}{language}\n{source}\n{fence}"
+    header = "#include <iostream>" if language == "cpp" else "#include <stdio.h>"
+    program = f"{header}\nint main(void) {{\n{source}\n}}\n"
+    model.propose_code.return_value = f"{fence}{language}\n{program}{fence}"
     preview = app.respond(f"/code {path} | write an example")
     assert preview.needs_followup and f"+{expected}" in preview.result
     assert fence not in preview.result
     assert app.respond("/confirm").status == "success"
-    assert (tmp_path / path).read_bytes() == expected.encode() + b"\n"
+    assert (tmp_path / path).read_bytes() == program.replace(source, expected).encode()
 
 
 def test_cpp_normalization_preserves_valid_multiline_constructs():
@@ -295,3 +297,62 @@ def test_cpp_normalization_preserves_valid_multiline_constructs():
     assert normalize_source(".cpp", source) == source
     markdown = "~~~cpp\n" + source + "~~~"
     assert normalize_source(".md", markdown) == markdown
+
+
+def test_c_fence_can_have_bom_spaces_and_a_longer_closer(tmp_path, workflow):
+    app, model, _ = workflow
+    fence = chr(96) * 3
+    model.propose_code.return_value = (
+        f"\ufeff  {fence} c\r\nint main(void) {{ return 0; }}\r\n {fence}{fence[0]}\r\n"
+    )
+    preview = app.respond("/code program.c | write a main function")
+    assert preview.needs_followup and fence not in preview.result
+    assert app.respond("/confirm").status == "success"
+    assert (tmp_path / "program.c").read_bytes() == b"int main(void) { return 0; }\n"
+
+
+def test_c_source_syntax_failure_gets_one_repair_before_preview(tmp_path, workflow):
+    app, model, _ = workflow
+    corrected = "int main(void) { return 0; }"
+    model.propose_code.side_effect = ["int ma\nin(void) { return 0; }", corrected]
+
+    preview = app.respond("/code program.c | write a main function")
+
+    assert preview.needs_followup and f"+{corrected}" in preview.result
+    assert "parser found invalid" in model.propose_code.call_args.args[0][-1]["content"]
+    assert not (tmp_path / "program.c").exists()
+    assert app.respond("/confirm").status == "success"
+    assert (tmp_path / "program.c").read_text() == corrected + "\n"
+    assert model.propose_code.call_count == 2
+
+
+def test_stray_fence_gets_no_pending_edit(tmp_path, workflow):
+    app, model, progress = workflow
+    target = tmp_path / "program.cpp"
+    original = b"int value = 0;\n"
+    target.write_bytes(original)
+    model.propose_code.return_value = "int value = 1;\n" + chr(96) * 3
+
+    result = app.respond("/code program.cpp:1-1 | increment value")
+
+    assert result.status == "error" and "stray Markdown fences" in result.result
+    assert model.propose_code.call_count == 2
+    assert app.respond("/confirm").status == "error"
+    progress.assert_not_called()
+    assert target.read_bytes() == original
+
+
+def test_c_range_repairs_line_break_and_keeps_surrounding_crlf(tmp_path, workflow):
+    app, model, _ = workflow
+    target = tmp_path / "program.c"
+    target.write_bytes(b'#include <stdio.h>\r\nint main(void) {\r\n    puts("old");\r\n}\r\n')
+    fence = chr(96) * 3
+    model.propose_code.return_value = f'{fence}c\n    printf("new\n");\n{fence}'
+
+    preview = app.respond("/code program.c:3-3 | say new")
+
+    assert preview.needs_followup and r'+    printf("new\n");' in preview.result
+    assert app.respond("/confirm").status == "success"
+    assert target.read_bytes() == (
+        b'#include <stdio.h>\r\nint main(void) {\r\n    printf("new\\n");\r\n}\r\n'
+    )

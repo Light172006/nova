@@ -12,8 +12,8 @@ from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
-from .contracts import ChatModel
-from .source_format import normalize_source
+from .contracts import ChatModel, Message
+from .source_format import SourceFormatError, check_new_source, normalize_source
 
 MAX_EDIT_BYTES = 8192
 COPY_BUFFER_BYTES = 65536
@@ -193,7 +193,7 @@ class WorkspaceEditor:
         plain_excerpt = excerpt.replace("\r\n", "\n")
         if "\r" in plain_excerpt or (b"\r\n" in before and b"\n" in before.replace(b"\r\n", b"")):
             raise CodingError("Select a range with consistent LF or CRLF line endings.")
-        proposed = model.propose_code([
+        messages: list[Message] = [
             {
                 "role": "system",
                 "content": (
@@ -214,8 +214,25 @@ class WorkspaceEditor:
                     "excerpt": excerpt,
                 }, ensure_ascii=False),
             },
-        ])
-        after = normalize_source(path.suffix, proposed.replace("\r\n", "\n"))
+        ]
+        for attempt in range(2):
+            proposed = model.propose_code(messages)
+            try:
+                after = normalize_source(path.suffix, proposed.replace("\r\n", "\n"))
+                if original is None:
+                    check_new_source(path.suffix, after.encode("utf-8"))
+                break
+            except ImportError as exc:
+                raise CodingError(
+                    "Install the C/C++ syntax check with requirements-core.txt, then retry."
+                ) from exc
+            except SourceFormatError as exc:
+                if attempt:
+                    raise CodingError(f"Could not prepare a valid source preview. {exc}") from exc
+                messages = [
+                    *messages,
+                    {"role": "user", "content": f"Correct this issue in the next proposal. {exc}"},
+                ]
         if "\r" in after:
             raise CodingError("The model returned unsupported line endings.")
         if after and not after.endswith("\n") and (original is None or before.endswith(b"\n")):

@@ -254,3 +254,5 @@ Each command shows a diff for review. Use `/cancel` to discard it or type `/conf
 Use inclusive line numbers for an existing file. For a new file, omit the range and use a relative path whose parent directory already exists. Ollama receives only the selected text, filename, and request. Nova streams unchanged bytes during the write and verifies the replacement and file size afterward. Run any project tests separately.
 
 Coding proposals default to 1,024 output tokens, capped at half of `context_tokens` to leave room for instructions and the selected source. Adjust `coding_max_new_tokens` for larger proposals. Chat replies use `max_new_tokens`. If Ollama reaches the coding limit, Nova discards the incomplete proposal.
+
+For C and C++ proposals, Nova removes outer Markdown fences and escapes bare line breaks inside ordinary literals before preview. It parses newly generated C/C++ files for syntax and asks Ollama for one correction if needed. The syntax check uses the parsers in `requirements-core.txt`. Line-range edits are checked for response formatting within the selected excerpt. Check your project with its usual build tools after applying the diff.
