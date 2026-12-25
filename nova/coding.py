@@ -95,6 +95,7 @@ class PendingEdit:
     path: Path
     parent: tuple[int, int]
     original: os.stat_result | None
+    opened: os.stat_result | None
     offset: int
     before: bytes
     after: bytes
@@ -168,6 +169,7 @@ class WorkspaceEditor:
         path, original = self._target(request.filename)
         parent = _location(path.parent.stat())
         offset, before = 0, b""
+        opened = None
         if original is None:
             if request.lines is not None:
                 raise CodingError("Omit the line range when creating a file.")
@@ -175,11 +177,15 @@ class WorkspaceEditor:
             raise CodingError("Select a line range for an existing file, for example :2-5.")
         else:
             with path.open("rb") as source:
-                if _file_stamp(os.fstat(source.fileno())) != _file_stamp(original):
+                # Windows can report different metadata for a path and an open handle.
+                opened = os.fstat(source.fileno())
+                if not stat.S_ISREG(opened.st_mode) or opened.st_size != original.st_size:
                     raise CodingError(_STALE)
                 offset, before = _selected_bytes(source, *request.lines)
-                if _file_stamp(os.fstat(source.fileno())) != _file_stamp(original):
+                if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
                     raise CodingError(_STALE)
+            if _file_stamp(path.lstat()) != _file_stamp(original):
+                raise CodingError(_STALE)
 
         bom = b"\xef\xbb\xbf" if offset == 0 and before.startswith(b"\xef\xbb\xbf") else b""
         excerpt = _decode_text(before[len(bom):])
@@ -220,7 +226,7 @@ class WorkspaceEditor:
         if original is not None and before == replacement:
             raise CodingError("Ollama proposed no changes.")
         return PendingEdit(
-            request.filename, path, parent, original, offset, before, replacement,
+            request.filename, path, parent, original, opened, offset, before, replacement,
             request.lines[0] if request.lines else 1,
         )
 
@@ -236,7 +242,8 @@ class WorkspaceEditor:
 
     def apply(self, edit: PendingEdit, progress: Callable[[str], None]) -> str:
         self._check_current(edit)
-        creating = edit.original is None
+        opened = edit.opened
+        creating = opened is None
         progress(f"{'Creating' if creating else 'Editing'} {edit.filename}…")
         temporary = None
         try:
@@ -246,17 +253,19 @@ class WorkspaceEditor:
                     staged.write(edit.after)
                 else:
                     with edit.path.open("rb") as source:
-                        if _file_stamp(os.fstat(source.fileno())) != _file_stamp(edit.original):
+                        if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
                             raise CodingError(_STALE)
                         _copy_prefix(source, staged, edit.offset)
                         if source.read(len(edit.before)) != edit.before:
                             raise CodingError(_STALE)
                         staged.write(edit.after)
                         shutil.copyfileobj(source, staged, COPY_BUFFER_BYTES)
+                        if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
+                            raise CodingError(_STALE)
                 staged.flush()
                 os.fsync(staged.fileno())
                 expected_size = staged.tell()
-            if not creating and os.name != "nt":
+            if edit.original is not None and os.name != "nt":
                 temporary.chmod(edit.original.st_mode & 0o777)
             self._check_current(edit)
             if creating:

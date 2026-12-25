@@ -1,5 +1,6 @@
 import json
 import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -238,3 +239,28 @@ def test_calculator_proposal_uses_coding_budget_and_waits_for_approval(tmp_path,
         assert preview.needs_followup and "+import operator" in preview.result
         assert app.respond("/confirm").status == "success"
         assert path.read_text() == calculator
+
+
+def test_path_and_handle_metadata_can_differ(tmp_path, workflow, monkeypatch):
+    app, _, _ = workflow
+    target = tmp_path / "p1.c"
+    target.write_bytes(b"keep\nold\nkeep\n")
+    real_fstat = coding.os.fstat
+
+    def fstat(fd):
+        info = real_fstat(fd)
+        if info.st_ino != target.lstat().st_ino:
+            return info
+        # Simulate Windows reporting a different identity and mode via the handle.
+        result = dict(
+            (field, getattr(info, field))
+            for field in ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")
+        )
+        result["st_ino"] += 1
+        result["st_mode"] ^= 0o111
+        return SimpleNamespace(**result)
+
+    monkeypatch.setattr(coding.os, "fstat", fstat)
+    assert app.respond("/code p1.c:2-2 | update the line").needs_followup
+    assert app.respond("/confirm").status == "success"
+    assert target.read_bytes() == b"keep\n  updated\nkeep\n"
