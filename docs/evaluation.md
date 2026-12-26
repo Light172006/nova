@@ -51,8 +51,20 @@ Test doubles verify that interrupts during recording, generation, playback and c
 
 ## Comparison status
 
-Ollama's API supports `think: false` for models advertising thinking. Nova sends it for those models, including for constrained routing and recall labels, and leaves the field omitted for other models. The harness records the setting used. A real Qwen response confirming the setting is **not run** because the Cloud environment has no reachable Ollama service.
+The Windows all-suites run used commit `68a0845`, Python 3.12.10, Ollama 0.40.8, and the RTX 4050 Laptop GPU with driver 610.88. Gemma 2 2B used Q4_0 with the same digest as the routing pilot. `think` was omitted, and no thinking chunks were observed in its 11 measured generation streams.
 
-Two-model quality, response time, peak VRAM and the Windows voice and interruption measurements are **not run**. Keep the current Gemma default pending a direct comparison on the laptop. The source default is unchanged.
+| Gemma 2 2B check | Measured result |
+| --- | --- |
+| Routing | 24/24 direct decisions and 13/18 classifier decisions matched the labels. |
+| Recall | 16/16 correct, including 6 correct abstentions. |
+| Coding | 9/10 matched the fixture. The remaining valid Python edit used `n > 0 or n == 0` in place of `n >= 0`, which is equivalent for ordinary numeric inputs. |
+| Persona | All 90 replies completed across three conversations. Manual quality scores are pending. |
+| Cold short, 1 sample | 2.368 s to first visible token, 3.462 s total, 21.92 generated tokens/s. |
+| Warm short, 10 samples | 0.495 s median and 0.506 s p95 to first visible token. 1.472 s median and 1.795 s p95 total. 22.44 median generated tokens/s. |
+| GPU placement | All 11 measured short runs reported CPU-only placement and 0 bytes of Ollama VRAM. Device-wide memory peaked at 1,753 MiB in each run, equal to the pre-request baseline. |
+| Warm near-context | **Not run.** Token-count calibration did not converge. |
+| Voice, two samples per component | Whisper transcription median 0.551 s. Piper first chunk median 1.272 s. Gemma voice-turn sum of component medians 3.295 s. Whisper misheard “notebook” on one fixture. |
+
+`qwen3:1.7b` was missing from the laptop's Ollama inventory. Its quality, latency, VRAM, and live thinking behavior are **not run**. Ollama documents `think: false` for models that support disabling thinking. Nova records the setting it requests. A GPU-accelerated comparison and live Windows Ctrl+C timing are also **not run**. Keep the current Gemma default pending a measured comparison.
 
 A Linux Cloud smoke test measured **1.451 s** median to Piper's first synthesized chunk across two fixed prompts using the bundled LibriTTS voice. No speaker output was involved. Whisper transcription was **not run** because the local model cache was empty. This Piper sample is separate from the Windows comparison.
