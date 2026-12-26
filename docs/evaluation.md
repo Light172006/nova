@@ -51,7 +51,7 @@ Test doubles verify that interrupts during recording, generation, playback and c
 
 ## Comparison status
 
-The Windows all-suites run used commit `68a0845`, Python 3.12.10, Ollama 0.40.8, and the RTX 4050 Laptop GPU with driver 610.88. Gemma 2 2B used Q4_0 with the same digest as the routing pilot. `think` was omitted, and no thinking chunks were observed in its 11 measured generation streams.
+The first Windows all-suites run used commit `68a0845`, Python 3.12.10, Ollama 0.40.8, and the RTX 4050 Laptop GPU with driver 610.88. Gemma 2 2B used Q4_0 with the same digest as the routing pilot. `think` was omitted, and no thinking chunks were observed in its 11 measured generation streams.
 
 | Gemma 2 2B check | Measured result |
 | --- | --- |
@@ -65,6 +65,31 @@ The Windows all-suites run used commit `68a0845`, Python 3.12.10, Ollama 0.40.8,
 | Warm near-context | **Not run.** Token-count calibration did not converge. |
 | Voice, two samples per component | Whisper transcription median 0.551 s. Piper first chunk median 1.272 s. Gemma voice-turn sum of component medians 3.295 s. Whisper misheard “notebook” on one fixture. |
 
-`qwen3:1.7b` was missing from the laptop's Ollama inventory. Its quality, latency, VRAM, and live thinking behavior are **not run**. Ollama documents `think: false` for models that support disabling thinking. Nova records the setting it requests. A GPU-accelerated comparison and live Windows Ctrl+C timing are also **not run**. Keep the current Gemma default pending a measured comparison.
+`qwen3:1.7b` was missing from the laptop's Ollama inventory. Its quality, latency, VRAM, and live thinking behavior are **not run**. Ollama documents `think: false` for models that support disabling thinking. Nova records the setting it requests. A GPU-accelerated comparison followed in the second run below.
 
 A Linux Cloud smoke test measured **1.451 s** median to Piper's first synthesized chunk across two fixed prompts using the bundled LibriTTS voice. No speaker output was involved. Whisper transcription was **not run** because the local model cache was empty. This Piper sample is separate from the Windows comparison.
+
+## Windows GPU comparison
+
+The second Windows run used the same code revision, Ollama version and laptop. Both models reported full GPU placement for all 11 measured short samples per model. The upload contained all 18 classifier, 16 recall, 10 coding and 90 unscored persona turns for each model.
+
+| Measurement | Gemma 2 2B Q4_0 | Qwen3 1.7B Q4_K_M |
+| --- | ---: | ---: |
+| Classifier correct | 13/18 | 11/18 |
+| Local intent sent to preview | 5/10 | 7/10 |
+| External intent sent to chat | 0/8 | 0/8 |
+| Recall correct | 16/16 | 12/16 |
+| Correct abstentions when evidence was absent | 6/6 | 2/6 |
+| Coding matched fixture | 9/10 | 8/10 |
+| Cold short reply, first token / total, one sample | 3.204 / 3.408 s | 1.811 / 2.007 s |
+| Warm short first token, median / p95 | 0.434 / 0.448 s | 0.415 / 0.448 s |
+| Warm short total, median / p95 | 0.695 / 0.755 s | 0.579 / 0.602 s |
+| Warm short generation, median | 92.82 tokens/s | 136.22 tokens/s |
+| Ollama model VRAM | 2,074,429,358 bytes | 2,180,744,477 bytes |
+| Peak device-wide VRAM across short samples | 4,067 MiB | 5,694 MiB |
+
+The device-wide readings include other GPU use. Qwen's cold baseline was 3,545 MiB, compared with Gemma's 1,574 MiB. Treat model VRAM as the direct per-model comparison. Relative to the CPU baseline, Gemma's warm short median fell from 1.472 s to 0.695 s, and its generation throughput rose from 22.44 to 92.82 tokens/s. Qwen used `think: false`, and its 11 measured generation streams contained no thinking chunks. Its four recall misses were wrong-source picks in cases with no supporting evidence. Its two nonmatching coding cases included one syntax error.
+
+The voice pass measured a Whisper median of 0.516 s and a Piper first-chunk median of 1.318 s over two samples each. The component medians sum to 2.529 s for Gemma and 2.412 s for Qwen. These sums exclude actual microphone capture and playback.
+
+**Recommendation:** Keep Gemma 2 2B as the default. It scored better on this run's routing, recall and coding cases. Qwen is a faster option for short replies. Near-context calibration failed for both models, and manual persona scores and live Windows Ctrl+C stop timing remain unverified.
