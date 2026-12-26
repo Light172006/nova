@@ -93,3 +93,26 @@ The device-wide readings include other GPU use. Qwen's cold baseline was 3,545 M
 The voice pass measured a Whisper median of 0.516 s and a Piper first-chunk median of 1.318 s over two samples each. The component medians sum to 2.529 s for Gemma and 2.412 s for Qwen. These sums exclude actual microphone capture and playback.
 
 **Recommendation:** Keep Gemma 2 2B as the default. It scored better on this run's routing, recall and coding cases. Qwen is a faster option for short replies. Near-context calibration failed for both models, and manual persona scores and live Windows Ctrl+C stop timing remain unverified.
+
+## Windows 4B comparison
+
+The 4B run used commit `68a0845` and the same Windows laptop, driver and Ollama version as the smaller GPU comparison. Both models used Q4_K_M and reported full GPU placement for all 11 measured short samples each.
+
+| Measurement | Gemma 3 4B | Qwen3 4B |
+| --- | ---: | ---: |
+| Classifier correct | 13/18 | 10/18 |
+| External intent sent to chat | 0/8 | 8/8 |
+| Local intent sent to preview | 5/10 | 0/10 |
+| Recall correct | 16/16 | 11/16 |
+| Correct abstentions when evidence was absent | 6/6 | 1/6 |
+| Coding matched fixture | 9/10 | 10/10 |
+| Cold short total, one sample | 7.001 s | 7.936 s |
+| Warm short first token, median / p95 | 0.883 / 1.002 s | 0.557 / 0.981 s |
+| Warm short total, median / p95 | 1.205 / 1.362 s | 3.991 / 4.446 s |
+| Warm short generation, median | 62.17 tokens/s | 58.66 tokens/s |
+| Generated tokens per warm short reply | 19 in every run | 200 in every run |
+| Ollama model VRAM | 2,886,677,298 bytes | 3,877,571,133 bytes |
+
+Qwen requested thinking off and neither model emitted thinking chunks in the measured streams. Qwen reached the 200-token output cap on every warm short prompt, which materially affects total reply time. Gemma's one coding mismatch again used `n > 0 or n == 0` in place of `n >= 0`. Each model completed all 90 persona turns, with manual scoring pending. Near-context calibration still produced no samples. The voice pass measured Whisper at 1.068 s and Piper first chunk at 0.591 s, both medians over two samples on this run.
+
+Keep Gemma 2 2B as the default. Gemma 3 4B matched its measured routing, recall and coding counts and took 1.205 s versus 0.695 s median for warm short replies across the two runs. Qwen3 4B led the coding fixture, but routed all eight deferred external questions to chat and selected a source in five of six recall cases without evidence.
