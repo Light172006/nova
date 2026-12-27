@@ -107,16 +107,28 @@ def _sample(chat, prompt):
 def _near_prompt(chat, task):
     settings = chat.settings
     calibration = LocalChat(settings.model_copy(update={"max_new_tokens": 1}))
-    target = int((settings.context_tokens - settings.max_new_tokens) * 0.90)
-    count = target
-    for _ in range(4):
+    context = settings.context_tokens
+    ceiling = min(int(context * 0.92), context - settings.max_new_tokens)
+    minimum = math.ceil(context * 0.80)
+    if ceiling < minimum:
+        raise ModelError("Insufficient space for both a near-context prompt and the reply.")
+    # Counts saturate when Ollama truncates a request. Search in padding
+    # units, halving the bracket even if multiple probes report the same cap.
+    lower, upper = 1, context * 2
+    count = max(1, context // 4)
+    margin = (ceiling - minimum) // 4
+    while lower <= upper:
         prompt = _large_text(count, task, seed=0)
         observed = _generate(calibration, prompt)["ollama"]["prompt_eval_count"]
         if not observed:
             break
-        if 0.94 * target <= observed <= target:
+        if minimum + margin <= observed <= ceiling - margin:
             return count
-        count = max(32, min(settings.context_tokens * 8, int(count * target / observed * 0.98)))
+        if observed > ceiling - margin:
+            upper = count - 1
+        else:
+            lower = count + 1
+        count = (lower + upper) // 2
     raise ModelError("Could not calibrate a near-context prompt from Ollama's prompt token count.")
 
 
@@ -163,8 +175,11 @@ def performance_rows(tag, chat, reason, runs):
                 tokens = result["ollama"]["prompt_eval_count"]
                 fraction = tokens / ctx if tokens is not None else None
                 status = {"status": "measured"}
-                if shape == "near-context" and (fraction is None or fraction < 0.80):
-                    status = {"status": "not run", "reason": "The observed prompt did not reach 80% of context."}
+                if shape == "near-context":
+                    if fraction is None or fraction < 0.80:
+                        status = {"status": "not run", "reason": "The observed prompt did not reach 80% of context."}
+                    elif tokens > ctx - chat.settings.max_new_tokens:
+                        status = {"status": "not run", "reason": "Too little context remained for the reply."}
                 yield {**base, **result, **status, "prompt_context_fraction": fraction}
 
 

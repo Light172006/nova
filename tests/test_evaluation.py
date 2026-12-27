@@ -166,14 +166,15 @@ def test_warm_ranking_reuses_statement_terms(monkeypatch):
     assert tokenize.call_count <= 1
 
 
-def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch):
+@pytest.mark.parametrize("density", [1, 2, 4, 8])
+def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch, density):
     from evaluation import performance
     from nova.ollama import LocalChat
     from nova.settings import Settings
 
     chat = LocalChat(Settings())
     def clipped(_chat, prompt):
-        tokens = min(8192, 4 * len(prompt.split()) + 10)
+        tokens = min(8192, density * len(prompt.split()) + 10)
         return {"ollama": {"prompt_eval_count": tokens}}
 
     monkeypatch.setattr(performance, "_generate", clipped)
