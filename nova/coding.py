@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
 from .contracts import ChatModel, Message
-from .source_format import SourceFormatError, check_new_source, normalize_source
+from .source_format import SourceFormatError, check_new_source, check_python, normalize_source
 
 MAX_EDIT_BYTES = 8192
 COPY_BUFFER_BYTES = 65536
@@ -221,6 +221,8 @@ class WorkspaceEditor:
                 after = normalize_source(path.suffix, proposed.replace("\r\n", "\n"))
                 if original is None:
                     check_new_source(path.suffix, after.encode("utf-8"))
+                elif path.suffix.casefold() in {".py", ".pyw"}:
+                    check_python(after, excerpt=True)
                 break
             except ImportError as exc:
                 raise CodingError(

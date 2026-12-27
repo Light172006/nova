@@ -1,6 +1,8 @@
-"""Normalize and check C and C++ proposals before they can be approved."""
+"""Normalize and check Python, C and C++ proposals before they can be approved."""
 
+import ast
 import re
+import textwrap
 
 _C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"}
 _C_TOKEN = re.compile(
@@ -52,9 +54,26 @@ def normalize_source(suffix: str, source: str) -> str:
     return _C_TOKEN.sub(escape_newlines, clean)
 
 
+def check_python(source: str, *, excerpt: bool = False) -> None:
+    try:
+        if excerpt:
+            # A selection can be a function body. Never fetch surrounding lines.
+            ast.parse(textwrap.dedent(source))
+        else:
+            compile(source, "<proposal>", "exec", dont_inherit=True)
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        line = getattr(exc, "lineno", None) or 1
+        raise SourceFormatError(
+            f"Invalid Python syntax near line {line}. Return complete Python statements."
+        ) from exc
+
+
 def check_new_source(suffix: str, source: bytes) -> None:
-    """Parse a complete C/C++ proposal in-process without compiling or running it."""
+    """Check a complete source proposal without executing it."""
     suffix = suffix.casefold()
+    if suffix in {".py", ".pyw"}:
+        check_python(source.decode("utf-8-sig"))
+        return
     if suffix not in _C_SUFFIXES:
         return
 
