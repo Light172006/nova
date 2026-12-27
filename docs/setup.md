@@ -25,7 +25,7 @@ ollama list
 python -m nova
 ```
 
-Ask “What is two plus two?” The first response can take longer while Ollama loads the model. Ollama manages acceleration and can run on CPU. Check `ollama ps` in another terminal to see the active model and processor.
+Type `/chat What is two plus two?` for a local reply. The first response can take longer while Ollama loads the model. Ollama manages acceleration and can run on CPU. Check `ollama ps` in another terminal to see the active model and processor.
 
 ### Upgrading an existing checkout
 
@@ -73,7 +73,7 @@ Try “My favorite tea is jasmine.” Exit with `/exit`, launch again with `--me
 
 Nova saves raw text and vectors in `memory/conversational_store/` under the repository root. This Git-ignored directory has no application-level encryption or automatic expiry. Protect it like a private transcript. The current `chat_history_ollama_minilm` collection is separate from legacy `chat_history` vectors, which require re-embedding to reuse.
 
-`/reset` starts a fresh session. Prior exchanges can still be recalled. Use `python -m nova --no-memory` for a session with no persistent reads or writes. To retire a store, close Nova and move the directory to a private backup location. The next memory-enabled session starts with an empty store. This moves all collections, including legacy data.
+`/reset` starts a fresh session. Prior exchanges can still be recalled. Use `python -m nova --no-memory` to disable persistent conversation reads and writes. The startup banner reports conversation memory, activity and profile separately. Activity and profile each follow their own settings. To retire a store, close Nova and move the directory to a private backup location. The next memory-enabled session starts with an empty store. This moves all collections, including legacy data.
 
 If Chroma cannot open, Nova warns and continues in session-only mode. If embedding, retrieval or saving fails, the current reply remains available. Check `ollama list` for `all-minilm` and verify directory permissions. Web research does not use this store.
 
@@ -103,7 +103,7 @@ Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config
 
 Run `python -m nova` in the repository root. Type `/web What changed in Python 3.13?` to submit the query immediately. Check the summary, key points, publication dates, source links and caveats. A partial answer carries a visible label. Web requests omit local history, retrieved memories and the persona. Web answers stay outside local memory, so include the subject again in follow-up searches.
 
-Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Public information questions also trigger previews, including questions about stable facts. For ambiguous messages Ollama classifies intent locally. An unavailable classifier or an unrecognized label leads to a preview. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
+Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Public information questions also trigger previews, including questions about stable facts. Clear personal history questions bypass classification. When both web permissions are enabled, Ollama classifies ambiguous input locally. An unavailable classifier or an unrecognized label leads to a preview. With either permission off, ambiguous messages receive a labelled local reply. Explicit research and obvious public questions still report that research is disabled. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
 
 To check failure recovery, start with either permission disabled and try `/web test`. Expect a permission message. Then use `/time` or `/chat hello` in the same session. When research is enabled, a batch exceeding five tool calls or three page fetches in a single request stops the research. Try narrowing the query.
 
@@ -137,7 +137,7 @@ The default Piper voice is stored in Git LFS. Install [Git LFS](https://git-lfs.
 
 Enable microphone access in Windows and select working default audio devices. Type `/listen` to record one English utterance. Recording ends after a pause following speech or after 15 seconds. Whisper may download its model the first time you record. The microphone opens only when you request a recording.
 
-Alternate typing and recording in the same session. For a smoke test, type an introduction, then say “What is my name?” on the next turn. Try saying “What time is it now?” and check that the terminal and spoken reply agree. Type slash commands such as `/confirm` yourself. A spoken request to search online still shows a preview for you to confirm. Web source links appear in the terminal.
+Alternate typing and recording in the same session. For a smoke test, type an introduction, then say “What is my name?” on the next turn. Try saying “What time is it now?” and check that the terminal and spoken reply agree. Type slash commands such as `/confirm` yourself. Starting `/listen` or `record` clears a previous approval even if transcription fails. Voice mode announces the status of code previews and drafts over 400 characters. Review the complete text on screen. A spoken request to search online still shows a preview for you to confirm. Web source links appear in the terminal.
 
 Use `--memory` if you have enabled persistent memory. Use `--text` if you prefer silent replies. You can still use `/listen` in text mode. Missing audio dependencies or devices leave typed input and printed replies available. The old `python -m agents.chat.agent` command opens the same CLI in voice mode, and `record` still works as an alias for `/listen`.
 
@@ -184,7 +184,7 @@ Get-StartApps | Where-Object Name -Match 'Spotify|Notepad|Chrome|Antigravity' | 
 
 Replace the existing `executable` entry for a registered app with `app_id: 'paste the AppID here'` under the same alias. Both desktop IDs and packaged IDs such as `PackageFamily!Application` work for launching. Nova can match packaged windows by process app ID. For a desktop AppID or an app whose visible window belongs to a separate executable, set `close_executable` to the window owner's exact path. Closing still requires confirmation.
 
-Routines accept only configured launch aliases. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
+Routines accept only configured launch aliases. A failure is reported against its step and later steps still run. Multiword spoken or typed open and close requests need an exact alias. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
 
 ## Activity and profile
 
@@ -255,6 +255,8 @@ Use inclusive line numbers for an existing file. For a new file, omit the range 
 
 Coding proposals default to 1,024 output tokens, capped at half of `context_tokens` to leave room for instructions and the selected source. Adjust `coding_max_new_tokens` for larger proposals. Chat replies use `max_new_tokens`. If Ollama reaches the coding limit, Nova discards the incomplete proposal.
 
+Nova checks syntax for new Python files without executing them. It parses an edited Python selection as dedented statements. Select a complete block when possible. A rejected proposal gets one retry before the operation stops.
+
 For C and C++ proposals, Nova removes outer Markdown fences and escapes bare line breaks inside ordinary literals before preview. It parses newly generated C/C++ files for syntax and asks Ollama for one correction if needed. The syntax check uses the parsers in `requirements-core.txt`. Line-range edits are checked for response formatting within the selected excerpt. Check your project with its usual build tools after applying the diff.
 
 ## Local model evaluation
@@ -265,10 +267,28 @@ Use an up-to-date checkout and models already installed in Ollama. The evaluatio
 python -m evaluation --models gemma2:2b qwen3:1.7b --suite all
 ```
 
-Use `--suite routing recall coding persona performance voice` to choose subsets. `--runs N` repeats cases. The performance suite takes at least ten warm samples for each prompt type. Run it when other GPU applications and Ollama chats are idle so the device-wide memory samples are easier to interpret. It may unload the requested model to obtain a cold sample.
+Use `--suite routing recall restart coding edits persona performance voice turns` to choose subsets. `--runs N` repeats cases. The performance suite takes at least ten warm samples for each prompt type. Run it when other GPU applications and Ollama chats are idle so the device-wide memory samples are easier to interpret. It may unload the requested model to obtain a cold sample.
 
 Use `--voice-model PATH` to specify a local Piper voice and `--whisper-model PATH_OR_CACHED_TAG` to select an existing Whisper model. The voice suite uses two fixed synthetic WAVs and synthesizes Piper audio without playback. See the report directory printed by the command for raw JSONL and the Markdown summary. [Evaluation methods and results](evaluation.md)
 
 ### Ctrl+C checks
 
 At `You:`, Ctrl+C exits Nova. During a reply, recording or speech, Ctrl+C should stop the current operation and return to `You:`. Start Nova in text mode to try interrupting a long local reply, then restart in voice mode to check recording with `/listen` and playback with a longer reply. A speech interruption can happen after the reply was already printed and saved. If Nova reports an unknown outcome after an interrupted confirmation, check the target before retrying.
+
+## Known limitations
+
+- With the original persona, a 4,096-token context can reject the first message before session calibration. Keep the default 8,192 unless you have tested another value. The budget is an estimate.
+- Routing and recall use English patterns. A personal question can still reach a preview. Cancel it or use `/chat`. The classifier cannot send a preview without confirmation.
+- Event detail expires after `activity_retention_days`. A retained daily, weekly or monthly count can outlive its event IDs. Summary expiry follows `activity_summary_months`. Conversation transcripts have separate retention.
+- Source numbers track the surviving URLs. Removed or invalid numbers display as `[unverified]`. Nova cannot establish that every sentence is supported by a cited source. Check draft claims before copying.
+- A Python selection can lack context from the rest of the module. Syntax checks cannot establish runtime correctness. C/C++ range edits receive formatting checks only.
+- A launch request can succeed before an app becomes visible. An interrupted confirmation can leave its outcome unknown. Inspect the target before repeating a request.
+
+## Windows release checklist
+
+Use a disposable checkout, sample settings, cached assets and a temporary coding folder. Keep web, cloud and Windows automation off. Ensure `ollama list` includes `gemma2:2b` and `all-minilm`. Install the optional memory and voice dependencies and cache Whisper and Piper before disconnecting.
+
+1. Disconnect outside network access while keeping loopback available. Run `python -m nova --text --no-memory` and verify the three storage indicators. Try `hello`, `/time`, `I could use some ideas`, `open source is better for sharing`, and `/web today's news`. Expect local conversation, a clock result, an offline notice for ambiguous input, no launch, and a disabled-web response.
+2. Run `python -m nova --text --memory`. Enter `/chat I built the spectral classifier for the Aurora project.`, then `/exit`. Restart with the same command. Ask “What did I build for the Aurora project?” Check the quote and ask about an unrecorded detail. Expect clarification when evidence is missing.
+3. Preview `/code sample.py | print a greeting` in the empty coding folder. Type `/listen` and stay silent, then type `/confirm`. Expect no pending action and no file. With `--voice`, check that only a status is spoken for the diff.
+4. Time Ctrl+C separately during a long local reply, history selection, coding generation, recording and speech. For classification, enable both web flags in the disposable config while still offline and use an ambiguous sentence. Never confirm a web preview. Record the interval from keypress to the next prompt and, during playback, to silence. Use a recording with timestamps, repeat five times, and record the median and maximum. Compare silence latency with the 300 ms goal. Check `/confirm` has nothing pending and a new local turn succeeds. Ctrl+C at an idle prompt exits.

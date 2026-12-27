@@ -54,7 +54,7 @@ ollama pull all-minilm
 python -m nova --memory
 ```
 
-Use `--memory` again on the next launch. Set `memory_enabled: true` in `config/config.yaml` to enable it for both text and voice. Saved conversations include the full text of your questions and replies. **Reset clears only the current session.** Use `python -m nova --no-memory` to skip reads and writes. See [memory setup](docs/setup.md#conversation-memory).
+Use `--memory` again on the next launch. Set `memory_enabled: true` in `config/config.yaml` to enable it for both text and voice. Saved conversations include the full text of your questions and replies. **Reset clears only the current session.** Use `python -m nova --no-memory` to skip conversation reads and writes. Activity and profile storage have separate settings. See [memory setup](docs/setup.md#conversation-memory).
 
 When Nova recognizes a personal history question, it looks for your own statements and quotes the matching source. Follow-ups can use the previous source to find related details. See [diagnosing a missed memory](docs/setup.md#diagnosing-a-missed-memory) for the optional `--debug-memory` flag.
 
@@ -74,7 +74,7 @@ Web research sends queries and tool output to external services. It requires bot
 
 ## Building Nova
 
-- [Architecture](docs/architecture.md) covers the runtime, model ownership and proposed orchestrator.
+- [Architecture](docs/architecture.md) covers the runtime, model ownership and orchestrator.
 - [Roadmap](docs/roadmap.md) tracks the path to an integrated assistant.
 - [Setup and tests](docs/setup.md) covers installation, examples and troubleshooting.
 - [Experiment notes](experiments/note.md) record the early persona iterations.
