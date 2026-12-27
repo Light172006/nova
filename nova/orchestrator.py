@@ -15,6 +15,7 @@ from .contracts import AgentResponse
 from .identity import question_key, stated_fact
 from .local_history import LocalHistory
 from .models import ModelError
+from .recall import clear_history_question
 
 if TYPE_CHECKING:
     from agents.web.schemas import WebAgentResponse
@@ -147,7 +148,7 @@ class DraftPreview:
     result: AgentResponse[str]
 
 
-def route(text: str) -> Plan:
+def route(text: str, *, automation: Automation | None = None) -> Plan:
     text = text.strip()
     parts = text.split(maxsplit=1)
     if not parts:
@@ -183,7 +184,14 @@ def route(text: str) -> Plan:
         return Plan("date")
     action = automation_command(text)
     if action:
-        return Plan("automation", command=action)
+        # Multiword open/close phrases are often conversation. Only an exact
+        # configured target or an explicit slash command resolves that ambiguity.
+        if action.action in {"open", "close"} and not text.startswith("/") and " " in action.argument:
+            alias = action.argument.casefold()
+            if automation is None or (alias not in automation.apps and alias not in automation.folders):
+                action = None
+        if action:
+            return Plan("automation", command=action)
     if text.startswith("/") and command in {
         "/open",
         "/close",
@@ -204,7 +212,7 @@ def route(text: str) -> Plan:
     search = _SEARCH.match(text)
     if search:
         return Plan("preview", search[1])
-    if _SOCIAL.fullmatch(simple) or question_key(text) or stated_fact(text):
+    if _SOCIAL.fullmatch(simple) or question_key(text) or stated_fact(text) or clear_history_question(text):
         return Plan("chat", text)
     if not _PERSONAL.search(text) and (
         _FRESH.search(text) or (_PUBLIC_QUESTION.match(simple) and not _DIALOGUE_REFERENCE.search(text))
@@ -312,7 +320,7 @@ class Orchestrator:
         return self.history_store.record("coding", "create" if edit.original is None else "edit", result)
 
     def respond(self, text: str) -> AgentResponse[str]:
-        plan = route(text)
+        plan = route(text, automation=self.automation)
         pending, self.pending = self.pending, None
         awaiting_city, self.awaiting_city = self.awaiting_city, False
         if awaiting_city and plan.action in {"chat", "classify", "preview"} and not text.strip().startswith("/"):
@@ -412,6 +420,10 @@ class Orchestrator:
                 return profile_answer
             if plan.action == "chat":
                 return self.session.respond(plan.text)
+            settings = self.session.models.settings
+            if not (settings.allow_web and settings.allow_cloud):
+                answer = self.session.respond(plan.text)
+                return answer.model_copy(update={"result": f"Web is off. Local reply: {answer.result}"})
             try:
                 local = self.session.models.chat.is_conversational(plan.text)
             except ModelError:

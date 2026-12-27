@@ -46,6 +46,22 @@ def is_statement(text: str) -> bool:
     )
 
 
+_PAST_REFERENCE = re.compile(
+    r"\b(?:(?:did|have|had) (?:i|we)|(?:i|we) (?:was|were|had|used|said|told|mention(?:ed)?|"
+    r"shared|chose|picked|worked|moved|saved)|(?:was|were) (?:my|our|i|we))\b",
+    re.IGNORECASE,
+)
+
+
+def clear_history_question(text: str) -> bool:
+    """Recognize explicit first-person recall without claiming general advice or lookups."""
+    if not _QUESTION.match(text) and not re.match(r"^remind me\b", text, re.I):
+        return False
+    if re.match(r"^(?:remind me|do you remember|what do you remember)\b", text, re.I):
+        return bool(re.search(r"\b(?:my|our|i|we|myself)\b", text, re.I))
+    return bool(_PAST_REFERENCE.search(text))
+
+
 def is_history_question(text: str, has_topic: bool) -> bool:
     """Use the evidence path for recollection, leaving advice and ordinary chat alone."""
     if re.match(r"^(?:remind me|do you remember|what do you remember)\b", text, re.IGNORECASE):
@@ -54,7 +70,7 @@ def is_history_question(text: str, has_topic: bool) -> bool:
         r"^(?:how (?:can|do|should)|should|can|could|would)\b", text, re.IGNORECASE
     ):
         return False
-    return bool(_PERSONAL.search(text) or (has_topic and _REFERENCE.search(text)))
+    return bool(clear_history_question(text) or _PERSONAL.search(text) or (has_topic and _REFERENCE.search(text)))
 
 
 def statements_in(text: str) -> list[str]:

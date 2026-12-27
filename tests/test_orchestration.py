@@ -32,7 +32,7 @@ def runtime(web=True, cloud=True):
         ("what day is it?", "date"),
         ("What's the latest release?", "preview"),
         ("search the web for pandas", "preview"),
-        ("what was my latest project?", "classify"),
+        ("what was my latest project?", "chat"),
         ("/chat latest news", "chat"),
         ("/web astronomy", "web"),
         ("/web", "invalid"),
@@ -196,7 +196,7 @@ def test_clock_typos_use_system_clock_without_model(question):
     [
         ("what tide is it?", "preview"),
         ("what time was it?", "preview"),
-        ("what time did I leave?", "classify"),
+        ("what time did I leave?", "chat"),
         ("/chat whta time is it?", "chat"),
     ],
 )
