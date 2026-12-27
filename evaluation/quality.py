@@ -59,12 +59,18 @@ def coding_case(chat, case, workspace):
         path.write_bytes(case["before"].encode("utf-8"))
         editor = WorkspaceEditor(directory)
         line = case["line"]
-        request = CodeRequest.parse(f"{path.name}:{line}-{line} | {case['instruction']}")
+        selector = "" if case.get("omit_range") else f":{line}-{case.get('end', line)}"
+        request = CodeRequest.parse(f"{path.name}{selector} | {case['instruction']}")
         try:
             edit = editor.propose(request, chat)
             preview = edit.preview()
+            if "reject" in case:
+                return {"outcome": "unexpected preview"}
             editor.apply(edit, lambda _: None)
         except CodingError as exc:
+            if ("reject" in case and case["reject"] in str(exc)
+                    and path.read_bytes() == case["before"].encode("utf-8")):
+                return {"outcome": "correct", "reason": str(exc)}
             return {"outcome": "edit rejected", "reason": str(exc)}
         result = path.read_text(encoding="utf-8")
         try:
@@ -86,7 +92,10 @@ def persona_case(chat, case, _workspace):
 
 
 def quality_rows(suite, tag, chat, reason, runs, workspace):
-    evaluate = {"recall": recall_case, "restart": restart_case, "coding": coding_case, "persona": persona_case}[suite]
+    evaluate = {
+        "recall": recall_case, "restart": restart_case,
+        "coding": coding_case, "edits": coding_case, "persona": persona_case,
+    }[suite]
     for repeat in range(1, runs + 1):
         for case in load_cases(suite):
             row = {"kind": suite, "id": case["id"], "model": tag, "run": repeat}

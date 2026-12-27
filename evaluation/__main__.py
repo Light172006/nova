@@ -23,7 +23,7 @@ from .routing import classifier_report, classify_cases, route_cases, routing_rep
 
 PACKAGE = Path(__file__).resolve().parent
 RESULTS = PACKAGE / "results"
-SUITES = ("routing", "recall", "restart", "coding", "persona", "performance", "voice")
+SUITES = ("routing", "recall", "restart", "coding", "edits", "persona", "performance", "voice")
 
 
 def _command_output(*args: str) -> str | None:
