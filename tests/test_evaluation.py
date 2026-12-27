@@ -173,7 +173,8 @@ def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch, d
     from nova.settings import Settings
 
     chat = LocalChat(Settings())
-    def clipped(_chat, prompt):
+
+    def clipped(_chat, prompt, *, calibration=False):
         tokens = min(8192, density * len(prompt.split()) + 10)
         return {"ollama": {"prompt_eval_count": tokens}}
 

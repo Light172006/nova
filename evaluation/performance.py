@@ -41,7 +41,7 @@ def _gpu_mib():
         return None
 
 
-def _generate(chat, prompt):
+def _generate(chat, prompt, *, calibration=False):
     start = perf_counter()
     first = None
     usage = {}
@@ -56,7 +56,7 @@ def _generate(chat, prompt):
             if chunk.get("done") is True:
                 usage = {key: chunk.get(key) for key in _METRICS}
     total = perf_counter() - start
-    if first is None:
+    if first is None and not calibration:
         raise ModelError("Generation returned no visible token.")
     count, elapsed = usage["eval_count"], usage["eval_duration"]
     return {
@@ -119,7 +119,7 @@ def _near_prompt(chat, task):
     margin = (ceiling - minimum) // 4
     while lower <= upper:
         prompt = _large_text(count, task, seed=0)
-        observed = _generate(calibration, prompt)["ollama"]["prompt_eval_count"]
+        observed = _generate(calibration, prompt, calibration=True)["ollama"]["prompt_eval_count"]
         if not observed:
             break
         if minimum + margin <= observed <= ceiling - margin:
