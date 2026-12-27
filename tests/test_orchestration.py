@@ -308,6 +308,7 @@ def test_fresh_question_with_web_disabled_does_not_guess():
     "Remind me what I packed yesterday.",
     "Do you remember which city I moved to?",
     "What did I say about my bike?",
+    "Could you remind me what I said about my bike?",
 ])
 def test_personal_history_precedes_classifier(question):
     app = runtime()

@@ -252,3 +252,18 @@ def test_turn_timing_measures_the_pipeline(monkeypatch):
     assert voice.timed_turn(app, case, Mock(), tts)["wall_s"] == 5.0
     app.respond.assert_called_with("heard")
     tts.audio_chunks.assert_called_once_with("Answer")
+
+
+def test_calibration_uses_token_counts_even_when_first_token_is_invisible(monkeypatch):
+    from evaluation import performance
+    from nova.ollama import LocalChat, ModelError
+    from nova.settings import Settings
+
+    def silent_stream(self, messages):
+        yield {"done": True, "prompt_eval_count": 7040}
+
+    monkeypatch.setattr(LocalChat, "stream_generation", silent_stream)
+    chat = LocalChat(Settings())
+    assert performance._near_prompt(chat, "Reply") > 0
+    with pytest.raises(ModelError, match="visible token"):
+        performance._generate(chat, "Reply")
