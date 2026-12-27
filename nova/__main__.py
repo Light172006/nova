@@ -52,9 +52,9 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         print("Voice mode. Type /listen to record, or enter a message.")
     print(f"Nova | Ollama | {settings.local_model} | /help or /exit")
     print(
-        "Local memory enabled. /reset keeps saved exchanges."
-        if session.memory is not None
-        else "Session only. No persistent memory."
+        f"Conversation memory: {'on (/reset keeps saved exchanges)' if session.memory is not None else 'off'}"
+        f" | Activity: {'on' if settings.activity_enabled else 'off'}"
+        f" | Profile: {'on' if settings.profile_enabled else 'off'}"
     )
     while True:
         try:
@@ -64,6 +64,8 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         response_returned = False
         try:
             if text.lower() in {"/listen", "record"}:
+                # Starting a recording consumes the next input, even on device failure.
+                runtime.pending = None
                 print("Listening for one message…")
                 text = voice.listen()
                 if not text:
