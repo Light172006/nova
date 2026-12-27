@@ -74,7 +74,8 @@ def test_cli_creation_prints_progress_and_completion(tmp_path, workflow, monkeyp
 
 @pytest.mark.parametrize("interrupt", ["/cancel", "/reset", "/help", "/draft topic"])
 def test_unconfirmed_creation_leaves_no_file(tmp_path, workflow, interrupt):
-    app, _, progress = workflow
+    app, model, progress = workflow
+    model.propose_code.return_value = "print('hello')"
     assert app.respond("/code new.py | add hello").needs_followup
     app.respond(interrupt)
     assert app.respond("/confirm").status == "error"
@@ -84,9 +85,10 @@ def test_unconfirmed_creation_leaves_no_file(tmp_path, workflow, interrupt):
 
 @pytest.mark.parametrize("creating", [False, True])
 def test_changed_target_requires_new_preview(tmp_path, workflow, creating):
-    app, _, progress = workflow
+    app, model, progress = workflow
     target = tmp_path / "app.py"
     if creating:
+        model.propose_code.return_value = "value = 1"
         command = "/code app.py | new file"
     else:
         target.write_text("original")
