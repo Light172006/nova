@@ -124,3 +124,29 @@ def test_windows_generation_wait_closes_client_on_interrupt(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         chat._generate_windows([])
     client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("command, transcript", [("/listen", ""), ("record", "/confirm")])
+def test_record_attempt_expires_previous_approval(monkeypatch, capsys, command, transcript):
+    from nova.orchestrator import Orchestrator
+
+    research = Mock(return_value=reply("Unexpected dispatch"))
+    monkeypatch.setattr(Orchestrator, "_research", research)
+    monkeypatch.setattr(cli, "load_settings", lambda _: Settings(allow_cloud=True, allow_web=True))
+    monkeypatch.setattr(cli.VoiceIO, "listen", lambda self: transcript)
+    monkeypatch.setattr(sys, "argv", ["nova", "--text"])
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["latest news", command, "/confirm", "/exit"]))
+    cli.main()
+    research.assert_not_called()
+    assert "No pending" in capsys.readouterr().out
+
+
+def test_startup_distinguishes_independent_stores(monkeypatch, capsys):
+    settings = Settings(activity_enabled=True, profile_enabled=True)
+    monkeypatch.setattr(cli, "load_settings", lambda _: settings)
+    monkeypatch.setattr(sys, "argv", ["nova", "--no-memory"])
+    monkeypatch.setattr("builtins.input", lambda _: "/exit")
+    cli.main()
+    output = capsys.readouterr().out.casefold()
+    assert "memory: off" in output and "activity: on" in output and "profile: on" in output
+    assert "no persistent memory" not in output

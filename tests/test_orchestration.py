@@ -300,3 +300,50 @@ def test_fresh_question_with_web_disabled_does_not_guess():
     assert result.status == "error"
     assert "Web research is disabled" in result.result
     app.session.models.chat.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("question", [
+    "Which workshop did I mention earlier?",
+    "What was the repository I was working on?",
+    "Remind me what I packed yesterday.",
+    "Do you remember which city I moved to?",
+    "What did I say about my bike?",
+])
+def test_personal_history_precedes_classifier(question):
+    app = runtime()
+    app.session.memory = Mock()
+    app.session.memory.user_statements.return_value = []
+    app.session.memory.retrieve_relevant.return_value = []
+    answer = app.respond(question)
+    app.session.models.chat.is_conversational.assert_not_called()
+    app.session.memory.user_statements.assert_called_once()
+    assert answer.needs_followup and app.pending is None
+
+
+@pytest.mark.parametrize("web,cloud", [(False, False), (False, True), (True, False)])
+def test_no_web_ambiguous_turn_is_local_and_disclosed(web, cloud):
+    app = runtime(web, cloud)
+    app._research = Mock()
+    app.session.models.chat.is_conversational.return_value = False
+    result = app.respond("I could use some ideas")
+    assert result.status == "success" and "local reply" in result.result
+    assert "web" in result.result.lower() and "off" in result.result.lower()
+    assert app.pending is None
+    app._research.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["Open source is better for me.", "Close call today at work!"])
+def test_ordinary_sentences_avoid_automation(text):
+    app = runtime()
+    app.automation.request = Mock(side_effect=AssertionError("unexpected automation"))
+    app.session.models.chat.is_conversational.return_value = True
+    assert route(text).action != "automation"
+    assert app.respond(text).result == "local reply"
+
+
+def test_configured_multiword_target_still_works():
+    app = runtime()
+    app.automation.folders["my work folder"] = "unused"
+    app.automation.request = Mock(return_value=(None, None))
+    app.respond("Open my work folder")
+    app.automation.request.assert_called_once()
