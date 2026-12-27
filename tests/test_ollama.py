@@ -172,3 +172,19 @@ def test_interrupted_stream_closes_without_returning_a_partial_reply(monkeypatch
         session.respond("hello")
     assert cleaned_up == [True]
     assert session.history == original
+
+
+def test_budget_learns_from_completed_prompts_but_stays_safe_on_dense_input(monkeypatch):
+    def stream(count):
+        return httpx.Response(200, text=(
+            '{"message":{"content":"ok"}}\n' + '{"done":true,"prompt_eval_count":%d}\n' % count
+        ))
+
+    calls = mock_ollama(monkeypatch, LOCAL, stream(100), LOCAL, stream(200))
+    session = ChatSession(ModelManager(Settings(context_tokens=1024, max_new_tokens=128)), persona=None)
+    assert session.respond("A short sentence for the calibration sample. " * 8).status == "success"
+    # Repeated prose exceeds the old byte budget but fits the measured density.
+    assert session.respond("A short sentence for the calibration sample. " * 20).status == "success"
+    for dense in ("1234567890" * 90, "🌅" * 225):
+        assert session.respond(dense).status == "error"
+    assert len(calls) == 4

@@ -37,4 +37,7 @@ jobs:
           PY
           export PYTHONPATH="$RUNNER_TEMP/offline"
           python -c 'from evaluation.routing import route_cases, routing_report; print(*routing_report(route_cases()), sep="\n")'
+          if [[ "$(git log -1 --format=%s)" == "Benchmark synthetic recall"* ]]; then
+            python -m evaluation.recall_benchmark
+          fi
           python -m pytest -q --tb=short
