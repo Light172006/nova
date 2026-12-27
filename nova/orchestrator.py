@@ -294,7 +294,10 @@ class Orchestrator:
             return reply(f"Could not prepare the local draft. {exc}", error=True)
         if not body:
             return reply("Ollama returned an empty draft. Try /draft again.", error=True)
-        return render_web(research, body=body)
+        from agents.web.schemas import remap_citations
+
+        numbers = {i: i for i in range(1, len(research.result.sources) + 1)}
+        return render_web(research, body=remap_citations(body, numbers))
 
     def _preview_edit(self, argument: str) -> AgentResponse[str]:
         try:
