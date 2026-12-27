@@ -91,6 +91,7 @@ def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
 class LocalChat:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.last_prompt_tokens: int | None = None
 
     def is_conversational(self, text: str) -> bool:
         """Only an affirmative local intent label may unlock ordinary chat."""
@@ -222,6 +223,8 @@ class LocalChat:
         parts = []
         with closing(self.stream_generation(messages, client=client)) as chunks:
             for chunk in chunks:
+                if chunk.get("done") is True:
+                    self.last_prompt_tokens = chunk.get("prompt_eval_count")
                 message = chunk.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
                 if isinstance(content, str):
