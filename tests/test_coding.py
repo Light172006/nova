@@ -356,3 +356,27 @@ def test_c_range_repairs_line_break_and_keeps_surrounding_crlf(tmp_path, workflo
     assert target.read_bytes() == (
         b'#include <stdio.h>\r\nint main(void) {\r\n    printf("new\\n");\r\n}\r\n'
     )
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_python_syntax_error_never_reaches_approval(tmp_path, workflow, existing):
+    app, model, _ = workflow
+    target = tmp_path / "example.py"
+    if existing:
+        target.write_text("def f():\n    return 1\n")
+    model.propose_code.return_value = "answer = ("
+    selector = "example.py:2-2" if existing else "example.py"
+    response = app.respond(f"/code {selector} | update")
+    assert response.status == "error" and "syntax" in response.result.lower()
+    assert model.propose_code.call_count == 2
+    assert app.respond("/confirm").status == "error"
+    assert target.exists() == existing
+
+
+def test_python_repair_preview_only_checks_selected_lines(tmp_path, workflow):
+    app, model, _ = workflow
+    (tmp_path / "example.py").write_bytes(b"def f():\r\n    return 1\r\n")
+    model.propose_code.side_effect = ["    return (", "    return 2"]
+    preview = app.respond("/code example.py:2-2 | update")
+    assert "+    return 2" in preview.result and preview.needs_followup
+    assert "def f" not in str(model.propose_code.call_args_list)

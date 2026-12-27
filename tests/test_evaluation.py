@@ -152,3 +152,15 @@ def test_performance_collects_stream_duration_and_counts():
     assert 0 <= result["first_token_s"] <= result["wall_s"]
     assert result["tokens_per_s"] == 40
     assert result["ollama"]["load_duration"] == 123
+
+
+def test_warm_ranking_reuses_statement_terms(monkeypatch):
+    from unittest.mock import Mock
+    from nova import recall
+
+    notes = [recall.Statement(f"I packed notebook {i}", "test", str(i), str(i)) for i in range(50)]
+    expected = recall.rank_statements("Which notebook did I pack?", notes, {}, None, 4)
+    tokenize = Mock(wraps=recall._terms)
+    monkeypatch.setattr(recall, "_terms", tokenize)
+    assert recall.rank_statements("Which notebook did I pack?", notes, {}, None, 4) == expected
+    assert tokenize.call_count <= 1
