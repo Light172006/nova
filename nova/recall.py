@@ -70,13 +70,15 @@ def clear_history_question(text: str) -> bool:
 
 def is_history_question(text: str, has_topic: bool) -> bool:
     """Use the evidence path for recollection, leaving advice and ordinary chat alone."""
+    if clear_history_question(text):
+        return True
     if re.match(r"^(?:remind me|do you remember|what do you remember)\b", text, re.IGNORECASE):
         return True
     if not _QUESTION.match(text) or re.match(
         r"^(?:how (?:can|do|should)|should|can|could|would)\b", text, re.IGNORECASE
     ):
         return False
-    return bool(clear_history_question(text) or _PERSONAL.search(text) or (has_topic and _REFERENCE.search(text)))
+    return bool(_PERSONAL.search(text) or (has_topic and _REFERENCE.search(text)))
 
 
 def statements_in(text: str) -> list[str]:
