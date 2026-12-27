@@ -2,7 +2,7 @@
 
 Nova is a personal assistant for one Windows PC. I’m building it to learn how far local models can go on a 6 GB laptop GPU, with optional hosted research for questions that need the web.
 
-**Current milestone · Phase 6** — Nova can keep an optional local activity history and an editable profile.
+**Current milestone · Phase 9** — Nova has a local evaluation harness for model quality, timing, and VRAM. Windows comparison and interruption measurements are in progress. [Evaluation notes](docs/evaluation.md)
 
 ![Current Nova entry points and data flows](docs/nova-architecture.svg)
 

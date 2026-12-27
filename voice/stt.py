@@ -1,16 +1,17 @@
 import math
 
 import numpy as np
-import sounddevice as sd
 from faster_whisper import WhisperModel
 from faster_whisper.vad import get_speech_timestamps
 
 
 class STT:
-    def __init__(self, model_size="base", device="cpu", compute_type="int8"):
+    def __init__(self, model_size="base", device="cpu", compute_type="int8", *, local_files_only=False):
         # base/int8 on CPU: good accuracy/speed tradeoff, zero GPU contention
         # bump to "small" if accuracy is rough for your mic/accent, at ~2x latency cost
-        self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        self.model = WhisperModel(
+            model_size, device=device, compute_type=compute_type, local_files_only=local_files_only,
+        )
         self.sample_rate = 16000
 
     def record_until_silence(self, max_seconds=15, silence_ms=800):
@@ -18,6 +19,8 @@ class STT:
         Records from mic, stops once VAD detects `silence_ms` of trailing silence.
         Returns raw float32 numpy audio at 16kHz.
         """
+        import sounddevice as sd
+
         chunk_duration = 0.5  # seconds per chunk fed to VAD
         chunk_samples = int(self.sample_rate * chunk_duration)
         buffer = []

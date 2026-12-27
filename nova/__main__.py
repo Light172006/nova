@@ -59,6 +59,10 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
     while True:
         try:
             text = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        response_returned = False
+        try:
             if text.lower() in {"/listen", "record"}:
                 print("Listening for one message…")
                 text = voice.listen()
@@ -74,10 +78,18 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
                 reply = runtime.respond(text)
                 label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
                 print(f"{label[reply.status]}:", reply.result, flush=True)
+                response_returned = True
                 if speak and reply.status != "error" and text.lower() != "/help":
                     voice.say(reply.result)
-        except (EOFError, KeyboardInterrupt):
-            break
+        except KeyboardInterrupt:
+            runtime.pending = None
+            runtime.awaiting_city = False
+            if response_returned:
+                print("Output interrupted. The result is shown above.", flush=True)
+            elif text.casefold() == "/confirm":
+                print("Confirmation interrupted. Outcome unknown. Check before retrying.", flush=True)
+            else:
+                print("Interrupted.", flush=True)
 
 
 if __name__ == "__main__":

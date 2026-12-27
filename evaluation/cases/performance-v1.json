@@ -1,0 +1,10 @@
+[
+  {
+    "id": "short",
+    "text": "Write one short original sentence about a paper kite."
+  },
+  {
+    "id": "near-context",
+    "text": "The preceding text is synthetic padding. Write one short original sentence about a paper kite."
+  }
+]
