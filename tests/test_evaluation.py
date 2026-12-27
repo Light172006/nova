@@ -183,6 +183,8 @@ def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch):
 
 
 def test_restart_suite_uses_isolated_persistence(tmp_path, monkeypatch):
+    import subprocess
+    import sys
     from evaluation import restart
     from evaluation.quality import load_cases
     from nova.ollama import LocalChat
@@ -191,12 +193,27 @@ def test_restart_suite_uses_isolated_persistence(tmp_path, monkeypatch):
     case = load_cases("restart")[0]
     chat = LocalChat(Settings())
     monkeypatch.setattr("agents.chat.memory.embed", lambda text: [0.2, 0.3])
-    monkeypatch.setattr(LocalChat, "generate", lambda self, prompt: "Stored.")
+    monkeypatch.setattr(LocalChat, "generate", lambda *_: pytest.fail("lost recall evidence"))
     monkeypatch.setattr(LocalChat, "select_source", lambda self, text, count: 1)
     monkeypatch.setattr(LocalChat, "is_conversational", lambda *_: pytest.fail("routed to classifier"))
-    path = tmp_path / "isolated"
-    restart.seed(chat, case, path)
-    result = restart.query(chat, case, path)
+    run = subprocess.run
+
+    def isolated_worker(args, **kwargs):
+        if args[1:3] != ["-m", "evaluation.restart"]:
+            return run(args, **kwargs)
+        # Execute the real seed entry point in a second interpreter with offline models.
+        script = """
+import runpy
+import agents.chat.memory as memory
+from nova.ollama import LocalChat
+memory.embed = lambda _: [0.2, 0.3]
+LocalChat.generate = lambda *_: "Stored."
+runpy.run_module("evaluation.restart", run_name="__main__")
+"""
+        return run([sys.executable, "-c", script, *args[3:]], **kwargs)
+
+    monkeypatch.setattr(restart.subprocess, "run", isolated_worker)
+    result = restart.restart_case(chat, case, tmp_path)
     assert result["outcome"] == "correct"
 
 

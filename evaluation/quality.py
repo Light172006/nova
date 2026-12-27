@@ -17,6 +17,8 @@ from nova.ollama import ModelError
 from nova.recall import Statement, evidence_prompt, rank_statements
 from nova.source_format import SourceFormatError, check_new_source
 
+from .restart import restart_case
+
 CASES = Path(__file__).with_name("cases")
 
 
@@ -84,7 +86,7 @@ def persona_case(chat, case, _workspace):
 
 
 def quality_rows(suite, tag, chat, reason, runs, workspace):
-    evaluate = {"recall": recall_case, "coding": coding_case, "persona": persona_case}[suite]
+    evaluate = {"recall": recall_case, "restart": restart_case, "coding": coding_case, "persona": persona_case}[suite]
     for repeat in range(1, runs + 1):
         for case in load_cases(suite):
             row = {"kind": suite, "id": case["id"], "model": tag, "run": repeat}
