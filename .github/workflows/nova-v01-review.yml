@@ -1,0 +1,40 @@
+name: Nova v0.1 isolated checks
+on:
+  push:
+    branches: [codex/v0.1-fixes]
+permissions:
+  contents: read
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-*.txt
+      - run: python -m pip install -q -r requirements-web.txt -r requirements-memory.txt pytest
+      - name: Test with synthetic data and no network
+        env:
+          ANONYMIZED_TELEMETRY: 'false'
+          HF_HUB_OFFLINE: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          mkdir -p "$RUNNER_TEMP/offline"
+          cat > "$RUNNER_TEMP/offline/sitecustomize.py" <<'PY'
+          import socket, sys
+          def offline(event, args):
+              if event in ("socket.connect", "socket.sendto") and args[0].family in (socket.AF_INET, socket.AF_INET6):
+                  raise PermissionError("Network disabled for tests")
+              if event == "socket.getaddrinfo":
+                  raise PermissionError("Network disabled for tests")
+          sys.addaudithook(offline)
+          PY
+          export PYTHONPATH="$RUNNER_TEMP/offline"
+          python -c 'from evaluation.routing import route_cases, routing_report; print(*routing_report(route_cases()), sep="\n")'
+          python -m pytest -q --tb=short
