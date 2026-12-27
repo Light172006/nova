@@ -116,3 +116,25 @@ The 4B run used commit `68a0845` and the same Windows laptop, driver and Ollama 
 Qwen requested thinking off and neither model emitted thinking chunks in the measured streams. Qwen reached the 200-token output cap on every warm short prompt, which materially affects total reply time. Gemma's one coding mismatch again used `n > 0 or n == 0` in place of `n >= 0`. Each model completed all 90 persona turns, with manual scoring pending. Near-context calibration still produced no samples. The voice pass measured Whisper at 1.068 s and Piper first chunk at 0.591 s, both medians over two samples on this run.
 
 Keep Gemma 2 2B as the default. Gemma 3 4B matched its measured routing, recall and coding counts and took 1.205 s versus 0.695 s median for warm short replies across the two runs. Qwen3 4B led the coding fixture, but routed all eight deferred external questions to chat and selected a source in five of six recall cases without evidence.
+
+## Windows Gemma 2 9B run
+
+The upload covered `gemma2:9b` Q4_0 at digest `ff02c3702f322b9e075e9568332d96c0a7028002f1a5a056e0a6784320a4db0b` using the same case data, laptop, Ollama version and benchmark revision as the smaller runs.
+
+| Measurement | Gemma 2 9B |
+| --- | ---: |
+| Deferred classifier correct | 17/18 |
+| Local intent sent to preview | 1/10 |
+| External intent sent to chat | 0/8 |
+| Recall correct | 16/16 |
+| Correct abstentions when evidence was absent | 6/6 |
+| Coding matched fixture | 10/10 |
+| Cold short first token / total, one sample | 5.945 / 9.092 s |
+| Warm short first token, median / p95 | 0.711 / 1.339 s |
+| Warm short total, median / p95 | 4.264 / 7.568 s |
+| Warm short generation, median | 6.88 tokens/s |
+| Ollama model VRAM | 0 bytes in all 11 measured short samples |
+
+Ollama reported CPU-only placement for every measured short sample. Gemma 2 9B made four fewer classifier errors than Gemma 2 2B and matched one additional coding fixture. Recall was unchanged. Its median warm short reply took 4.264 s on CPU, compared with 0.695 s for Gemma 2 2B on GPU and 1.472 s for that model's earlier CPU baseline. Keep Gemma 2 2B as the default for interactive use. Gemma 2 9B can be evaluated further where classifier accuracy takes priority over response time.
+
+Near-context calibration again produced no samples. The upload did not include a Qwen3 8B run or 9B voice or persona results.
