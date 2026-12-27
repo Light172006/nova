@@ -6,8 +6,9 @@ import yaml
 from pydantic import ValidationError
 
 from .chat import PERSONA, ChatSession
+from .coding import PendingEdit
 from .models import ModelManager
-from .orchestrator import Orchestrator
+from .orchestrator import DraftPreview, Orchestrator
 from .settings import load_settings
 from .voice_io import VoiceIO
 
@@ -77,12 +78,20 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
             if text.lower() in {"exit", "quit", "/exit"}:
                 break
             if text:
+                approving_draft = text.casefold() == "/confirm" and isinstance(runtime.pending, DraftPreview)
                 reply = runtime.respond(text)
                 label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
                 print(f"{label[reply.status]}:", reply.result, flush=True)
                 response_returned = True
                 if speak and reply.status != "error" and text.lower() != "/help":
-                    voice.say(reply.result)
+                    if isinstance(runtime.pending, PendingEdit):
+                        voice.say("File preview ready. Review the change in the terminal before confirming.")
+                    elif isinstance(runtime.pending, DraftPreview) and len(reply.result) > 400:
+                        voice.say("Draft ready. Review it in the terminal before confirming.")
+                    elif approving_draft and len(reply.result) > 400:
+                        voice.say("Draft approved and ready to copy.")
+                    else:
+                        voice.say(reply.result)
         except KeyboardInterrupt:
             runtime.pending = None
             runtime.awaiting_city = False
