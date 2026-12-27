@@ -244,10 +244,13 @@ def render_web(response: "WebAgentResponse", *, body: str | None = None) -> Agen
     )
 
 
+Pending = str | PendingAction | DraftRequest | DraftPreview | PendingEdit | None
+
+
 class Orchestrator:
     def __init__(self, session: ChatSession, *, progress: Callable[[str], None] | None = None):
         self.session = session
-        self.pending: str | PendingAction | DraftRequest | DraftPreview | PendingEdit | None = None
+        self.pending: Pending = None
         self.editor = WorkspaceEditor(session.models.settings.coding_workspace)
         self.progress = progress if progress is not None else lambda _: None
         self.automation = Automation(session.models.settings.automation)
@@ -322,119 +325,86 @@ class Orchestrator:
             result = reply("Could not apply the file change. Check file access and workspace permissions.", error=True)
         return self.history_store.record("coding", "create" if edit.original is None else "edit", result)
 
-    def respond(self, text: str) -> AgentResponse[str]:
-        plan = route(text, automation=self.automation)
-        pending, self.pending = self.pending, None
-        awaiting_city, self.awaiting_city = self.awaiting_city, False
-        if awaiting_city and plan.action in {"chat", "classify", "preview"} and not text.strip().startswith("/"):
-            place = text.lower().strip().rstrip("?.!").removeprefix("in ").strip()
-            names, cities = _time_zone_names()
-            if (
-                place.replace(" ", "_") in names
-                or place in cities
-                or text.lower().strip().startswith("in ")
-            ):
-                plan = Plan("time", place)
-        if plan.action == "confirm":
-            if pending is None:
-                return reply("No pending query.", error=True)
-            if isinstance(pending, PendingAction):
-                result = self.automation.execute(pending)
-                return self.history_store.record("automation", pending.action, result)
-            if isinstance(pending, PendingEdit):
-                return self._apply_edit(pending)
-            if isinstance(pending, DraftPreview):
-                return pending.result.model_copy(update={"needs_followup": False})
-            if isinstance(pending, DraftRequest):
-                plan = Plan("draft_research", draft=pending)
-            else:
-                plan = Plan("web", pending)
-        if plan.action == "cancel":
-            if isinstance(pending, PendingAction):
-                return reply("Windows action cancelled.")
-            if isinstance(pending, PendingEdit):
-                return reply("File change cancelled.")
-            if isinstance(pending, (DraftPreview, DraftRequest)):
-                return reply("Draft workflow cancelled.")
-            return reply("Query cancelled." if pending else "No pending query.")
-        if plan.action == "invalid":
-            return reply(plan.text, error=True)
-        if plan.action == "code":
-            return self._preview_edit(plan.text)
-        if plan.action == "activity":
-            return self.history_store.activity(plan.text)
-        if plan.action == "profile":
-            return self.history_store.profile(plan.text)
-        if plan.action == "help":
-            return reply(HELP)
-        if plan.action == "reset":
-            self.session.reset()
-            return reply("Session cleared.")
-        if plan.action == "time":
-            if not plan.text:
-                return reply(datetime.now().astimezone().strftime("%H:%M:%S %Z"))
-            if plan.text in {
-                "usa",
-                "us",
-                "u.s.",
-                "u.s.a.",
-                "united states",
-                "america",
-                "canada",
-                "australia",
-                "russia",
-                "brazil",
-                "mexico",
-            }:
-                self.awaiting_city = True
-                return reply(
-                    "Which city or time zone do you mean? For example, New York.", followup=True
-                )
-            names, cities = _time_zone_names()
-            matches = cities.get(plan.text, set())
-            zone = names.get(plan.text.replace(" ", "_"))
-            if zone is None and len(matches) == 1:
-                zone = next(iter(matches))
-            if zone:
-                local = datetime.now(ZoneInfo(zone))
-                return reply(f"{local:%H:%M:%S %Z (%z)} · {zone}")
-            settings = self.session.models.settings
-            if len(matches) > 1 or not (settings.allow_web and settings.allow_cloud):
-                self.awaiting_city = True
-                return reply(
-                    "Which city or IANA time zone do you mean? For example, America/New_York.",
-                    followup=True,
-                )
-            plan = Plan("preview", f"What is the current local time in {plan.text}?")
-        if plan.action == "date":
-            return reply(datetime.now().strftime("%A, %d %B %Y"))
-        if plan.action in {"chat", "classify", "preview"} and not text.lstrip().startswith("/"):
-            name = text.strip().rstrip("?.!").casefold()
-            if name in self.automation.routines:
-                plan = Plan("automation", command=Command("routine", name))
-        if plan.command is not None:
-            result, self.pending = self.automation.request(plan.command)
-            if self.pending is None:
-                return self.history_store.record("automation", plan.command.action, result)
-            return result
-        if plan.action in {"chat", "classify"}:
-            profile_answer = self.history_store.answer_profile_question(plan.text)
-            if profile_answer is not None:
-                return profile_answer
-            if plan.action == "chat":
-                return self.session.respond(plan.text)
-            settings = self.session.models.settings
-            if not (settings.allow_web and settings.allow_cloud):
-                answer = self.session.respond(plan.text)
-                return answer.model_copy(update={"result": f"Web is off. Local reply: {answer.result}"})
-            try:
-                local = self.session.models.chat.is_conversational(plan.text)
-            except ModelError:
-                local = False
-            if local is True:
-                return self.session.respond(plan.text)
-            plan = Plan("preview", plan.text)
+    def _confirm(self, pending: Pending) -> AgentResponse[str]:
+        if pending is None:
+            return reply("No pending query.", error=True)
+        if isinstance(pending, PendingAction):
+            result = self.automation.execute(pending)
+            return self.history_store.record("automation", pending.action, result)
+        if isinstance(pending, PendingEdit):
+            return self._apply_edit(pending)
+        if isinstance(pending, DraftPreview):
+            return pending.result.model_copy(update={"needs_followup": False})
+        if isinstance(pending, DraftRequest):
+            return self._web(Plan("draft_research", draft=pending))
+        return self._web(Plan("web", pending))
 
+    @staticmethod
+    def _cancel(pending: Pending) -> AgentResponse[str]:
+        if isinstance(pending, PendingAction):
+            return reply("Windows action cancelled.")
+        if isinstance(pending, PendingEdit):
+            return reply("File change cancelled.")
+        if isinstance(pending, (DraftPreview, DraftRequest)):
+            return reply("Draft workflow cancelled.")
+        return reply("Query cancelled." if pending else "No pending query.")
+
+    def _clock(self, plan: Plan) -> Plan | AgentResponse[str]:
+        if not plan.text:
+            return reply(datetime.now().astimezone().strftime("%H:%M:%S %Z"))
+        if plan.text in {
+            "usa",
+            "us",
+            "u.s.",
+            "u.s.a.",
+            "united states",
+            "america",
+            "canada",
+            "australia",
+            "russia",
+            "brazil",
+            "mexico",
+        }:
+            self.awaiting_city = True
+            return reply(
+                "Which city or time zone do you mean? For example, New York.", followup=True
+            )
+        names, cities = _time_zone_names()
+        matches = cities.get(plan.text, set())
+        zone = names.get(plan.text.replace(" ", "_"))
+        if zone is None and len(matches) == 1:
+            zone = next(iter(matches))
+        if zone:
+            local = datetime.now(ZoneInfo(zone))
+            return reply(f"{local:%H:%M:%S %Z (%z)} · {zone}")
+        settings = self.session.models.settings
+        if len(matches) > 1 or not (settings.allow_web and settings.allow_cloud):
+            self.awaiting_city = True
+            return reply(
+                "Which city or IANA time zone do you mean? For example, America/New_York.",
+                followup=True,
+            )
+        return Plan("preview", f"What is the current local time in {plan.text}?")
+
+    def _conversation(self, plan: Plan) -> AgentResponse[str]:
+        profile_answer = self.history_store.answer_profile_question(plan.text)
+        if profile_answer is not None:
+            return profile_answer
+        if plan.action == "chat":
+            return self.session.respond(plan.text)
+        settings = self.session.models.settings
+        if not (settings.allow_web and settings.allow_cloud):
+            answer = self.session.respond(plan.text)
+            return answer.model_copy(update={"result": f"Web is off. Local reply: {answer.result}"})
+        try:
+            local = self.session.models.chat.is_conversational(plan.text)
+        except ModelError:
+            local = False
+        if local is True:
+            return self.session.respond(plan.text)
+        return self._web(Plan("preview", plan.text))
+
+    def _web(self, plan: Plan) -> AgentResponse[str]:
         settings = self.session.models.settings
         if not (settings.allow_web and settings.allow_cloud):
             return reply(
@@ -473,3 +443,53 @@ class Orchestrator:
         if plan.action == "web":
             return self.history_store.record("web", "research", self._research(plan.text))
         return reply("Unsupported request.", error=True)
+
+    def respond(self, text: str) -> AgentResponse[str]:
+        plan = route(text, automation=self.automation)
+        pending, self.pending = self.pending, None
+        awaiting_city, self.awaiting_city = self.awaiting_city, False
+        if awaiting_city and plan.action in {"chat", "classify", "preview"} and not text.strip().startswith("/"):
+            place = text.lower().strip().rstrip("?.!").removeprefix("in ").strip()
+            names, cities = _time_zone_names()
+            if (
+                place.replace(" ", "_") in names
+                or place in cities
+                or text.lower().strip().startswith("in ")
+            ):
+                plan = Plan("time", place)
+        if plan.action == "confirm":
+            return self._confirm(pending)
+        if plan.action == "cancel":
+            return self._cancel(pending)
+        if plan.action == "invalid":
+            return reply(plan.text, error=True)
+        if plan.action == "code":
+            return self._preview_edit(plan.text)
+        if plan.action == "activity":
+            return self.history_store.activity(plan.text)
+        if plan.action == "profile":
+            return self.history_store.profile(plan.text)
+        if plan.action == "help":
+            return reply(HELP)
+        if plan.action == "reset":
+            self.session.reset()
+            return reply("Session cleared.")
+        if plan.action == "time":
+            resolved = self._clock(plan)
+            if not isinstance(resolved, Plan):
+                return resolved
+            plan = resolved
+        if plan.action == "date":
+            return reply(datetime.now().strftime("%A, %d %B %Y"))
+        if plan.action in {"chat", "classify", "preview"} and not text.lstrip().startswith("/"):
+            name = text.strip().rstrip("?.!").casefold()
+            if name in self.automation.routines:
+                plan = Plan("automation", command=Command("routine", name))
+        if plan.command is not None:
+            result, self.pending = self.automation.request(plan.command)
+            if self.pending is None:
+                return self.history_store.record("automation", plan.command.action, result)
+            return result
+        if plan.action in {"chat", "classify"}:
+            return self._conversation(plan)
+        return self._web(plan)
