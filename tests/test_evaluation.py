@@ -164,3 +164,73 @@ def test_warm_ranking_reuses_statement_terms(monkeypatch):
     monkeypatch.setattr(recall, "_terms", tokenize)
     assert recall.rank_statements("Which notebook did I pack?", notes, {}, None, 4) == expected
     assert tokenize.call_count <= 1
+
+
+def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch):
+    from evaluation import performance
+    from nova.ollama import LocalChat
+    from nova.settings import Settings
+
+    chat = LocalChat(Settings())
+    def clipped(_chat, prompt):
+        tokens = min(8192, 4 * len(prompt.split()) + 10)
+        return {"ollama": {"prompt_eval_count": tokens}}
+
+    monkeypatch.setattr(performance, "_generate", clipped)
+    count = performance._near_prompt(chat, "Reply")
+    tokens = clipped(chat, performance._large_text(count, "Reply", 1))["ollama"]["prompt_eval_count"]
+    assert 0.80 * 8192 <= tokens <= 8192 - 200
+
+
+def test_restart_suite_uses_isolated_persistence(tmp_path, monkeypatch):
+    from evaluation import restart
+    from evaluation.quality import load_cases
+    from nova.ollama import LocalChat
+    from nova.settings import Settings
+
+    case = load_cases("restart")[0]
+    chat = LocalChat(Settings())
+    monkeypatch.setattr("agents.chat.memory.embed", lambda text: [0.2, 0.3])
+    monkeypatch.setattr(LocalChat, "generate", lambda self, prompt: "Stored.")
+    monkeypatch.setattr(LocalChat, "select_source", lambda self, text, count: 1)
+    monkeypatch.setattr(LocalChat, "is_conversational", lambda *_: pytest.fail("routed to classifier"))
+    path = tmp_path / "isolated"
+    restart.seed(chat, case, path)
+    result = restart.query(chat, case, path)
+    assert result["outcome"] == "correct"
+
+
+def test_extended_edits_measure_multiline_and_rejection(tmp_path):
+    from unittest.mock import Mock
+    from evaluation.quality import coding_case, load_cases
+
+    cases = load_cases("edits")
+    assert any(case.get("end", 0) > case["line"] for case in cases)
+    assert any("reject" in case for case in cases)
+    for case in cases:
+        model = Mock()
+        if "reject" not in case:
+            model.propose_code.return_value = case["replacement"]
+        assert coding_case(model, case, tmp_path)["outcome"] == "correct"
+        if "reject" in case:
+            model.propose_code.assert_not_called()
+
+
+def test_turn_timing_measures_the_pipeline(monkeypatch):
+    from unittest.mock import Mock
+    from evaluation import voice
+    from nova.orchestrator import reply
+
+    clock = iter([1.0, 2.0, 4.0, 9.0])
+    monkeypatch.setattr(voice, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(voice, "_transcribe", lambda *_: {"transcript": "heard"})
+    app = Mock()
+    app.respond.return_value = reply("Answer")
+    tts = Mock()
+    tts.audio_chunks.return_value = (chunk for chunk in [b"", b"x"])
+    case = {"text": "hello", "wav": "synthetic.wav"}
+    assert voice.timed_turn(app, case)["wall_s"] == 1.0
+    app.respond.assert_called_once_with("hello")
+    assert voice.timed_turn(app, case, Mock(), tts)["wall_s"] == 5.0
+    app.respond.assert_called_with("heard")
+    tts.audio_chunks.assert_called_once_with("Answer")
