@@ -347,19 +347,18 @@ class Automation:
             if command.action == "routine":
                 if name not in self.routines:
                     raise AutomationError("Use a routine alias from automation.routines.")
-                steps = [
-                    (alias, *self._launch_target(alias.strip().casefold()))
-                    for alias in self.routines[name]
-                ]
+                steps = self.routines[name]
                 results = []
                 successes = 0
-                for alias, path, args in steps:
+                for alias in steps:
                     try:
+                        path, args = self._launch_target(alias.strip().casefold())
                         self.windows.launch(path, args)
                         results.append(f"{alias}: launch requested")
                         successes += 1
-                    except (OSError, ValueError):
-                        results.append(f"{alias}: launch failed")
+                    except Exception as exc:
+                        # Shell and COM failures can occur at either resolution or launch.
+                        results.append(f"{alias}: launch failed. {self._failure(exc).result}")
                 status = (
                     "success" if successes == len(steps) else "partial" if successes else "error"
                 )
