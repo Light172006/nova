@@ -348,3 +348,25 @@ def test_configured_multiword_target_still_works():
     app.automation.request = Mock(return_value=(None, None))
     app.respond("Open my work folder")
     app.automation.request.assert_called_once()
+
+
+@pytest.mark.parametrize("text", [
+    "close call today at work",
+    "Had a close call on the way home",
+    "Near miss yesterday at work",
+])
+def test_personal_incident_stays_local_with_web_enabled(text):
+    app = runtime()
+    app.session.models.chat.is_conversational.return_value = False
+    app._research = Mock()
+    assert app.respond(text).result == "local reply"
+    assert app.pending is None
+    app.session.models.chat.is_conversational.assert_not_called()
+    app._research.assert_not_called()
+
+
+def test_incident_lookup_still_previews_research():
+    app = runtime()
+    answer = app.respond("What is the latest news about the close call at the airport?")
+    assert answer.needs_followup
+    assert app.pending is not None
