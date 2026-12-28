@@ -194,22 +194,26 @@ def test_restart_suite_uses_isolated_persistence(tmp_path, monkeypatch):
 
     case = load_cases("restart")[0]
     chat = LocalChat(Settings())
-    monkeypatch.setattr("agents.chat.memory.embed", lambda text: [0.2, 0.3])
-    monkeypatch.setattr(LocalChat, "generate", lambda *_: pytest.fail("lost recall evidence"))
-    monkeypatch.setattr(LocalChat, "select_source", lambda self, text, count: 1)
-    monkeypatch.setattr(LocalChat, "is_conversational", lambda *_: pytest.fail("routed to classifier"))
     run = subprocess.run
+    stages = []
 
     def isolated_worker(args, **kwargs):
         if args[1:3] != ["-m", "evaluation.restart"]:
             return run(args, **kwargs)
-        # Execute the real seed entry point in a second interpreter with offline models.
+        stages.append(args[-1])
         script = """
 import runpy
+import sys
 import agents.chat.memory as memory
 from nova.ollama import LocalChat
+
+def unexpected(*_):
+    raise AssertionError("Recall should use saved evidence without classification or generation")
+
 memory.embed = lambda _: [0.2, 0.3]
-LocalChat.generate = lambda *_: "Stored."
+LocalChat.generate = (lambda *_: "Stored.") if sys.argv[-1] == "seed" else unexpected
+LocalChat.select_source = lambda *_: 1
+LocalChat.is_conversational = unexpected
 runpy.run_module("evaluation.restart", run_name="__main__")
 """
         return run([sys.executable, "-c", script, *args[3:]], **kwargs)
@@ -217,6 +221,8 @@ runpy.run_module("evaluation.restart", run_name="__main__")
     monkeypatch.setattr(restart.subprocess, "run", isolated_worker)
     result = restart.restart_case(chat, case, tmp_path)
     assert result["outcome"] == "correct"
+    assert stages == ["seed", "query"]
+    assert not list(tmp_path.iterdir())
 
 
 def test_extended_edits_measure_multiline_and_rejection(tmp_path):

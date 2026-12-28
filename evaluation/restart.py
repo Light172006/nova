@@ -1,4 +1,5 @@
 """End-to-end personal recall after a separate process has saved synthetic turns."""
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -47,22 +48,33 @@ def query(chat, case, path):
 def restart_case(chat, case, workspace):
     with TemporaryDirectory(dir=workspace) as root:
         path = Path(root) / "memory"
-        try:
-            subprocess.run(
-                [sys.executable, "-m", "evaluation.restart", chat.settings.local_model,
-                 case["id"], str(path)],
-                check=True, capture_output=True, timeout=600,
-            )
-        except subprocess.SubprocessError as exc:
-            raise ModelError(
-                "Restart setup failed. Check requirements-memory.txt, local Ollama and all-minilm."
-            ) from exc
-        return query(chat, case, path)
+        # Both workers must exit before cleanup. Chroma can retain open index
+        # files for the lifetime of a process, which prevents deletion on Windows.
+        command = [
+            sys.executable, "-m", "evaluation.restart", chat.settings.local_model,
+            case["id"], str(path),
+        ]
+        for stage in ("seed", "query"):
+            try:
+                completed = subprocess.run(
+                    [*command, stage], check=True, capture_output=True, timeout=600,
+                )
+            except subprocess.SubprocessError as exc:
+                raise ModelError(
+                    f"Restart {stage} failed. Check requirements-memory.txt, local Ollama and all-minilm."
+                ) from exc
+        return json.loads(completed.stdout)
 
 
 if __name__ == "__main__":
     from .quality import load_cases
 
-    model, case_id, store = sys.argv[1:]
+    model, case_id, store, stage = sys.argv[1:]
     fixture = next(item for item in load_cases("restart") if item["id"] == case_id)
-    seed(LocalChat(Settings(local_model=model)), fixture, Path(store))
+    chat = LocalChat(Settings(local_model=model))
+    if stage == "seed":
+        seed(chat, fixture, Path(store))
+    elif stage == "query":
+        print(json.dumps(query(chat, fixture, Path(store))))
+    else:
+        raise SystemExit("Expected seed or query.")
