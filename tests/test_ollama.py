@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -7,6 +8,9 @@ from nova import ollama
 from nova.chat import ChatSession
 from nova.models import ModelManager
 from nova.settings import Settings, load_settings
+
+
+pytestmark = pytest.mark.usefixtures("mock_ollama_client")
 
 
 def mock_ollama(monkeypatch, *responses):
@@ -148,6 +152,8 @@ def test_thinking_model_uses_direct_answer_in_chat_and_selectors(monkeypatch):
 
 
 def test_interrupted_stream_closes_without_returning_a_partial_reply(monkeypatch):
+    # Inject Ctrl+C on the synchronous path. The worker wait has its own tests.
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="posix"))
     mock_ollama(monkeypatch, LOCAL)
     cleaned_up = []
 

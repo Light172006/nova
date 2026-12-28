@@ -198,6 +198,7 @@ def test_web_preview_replaces_pending_edit(tmp_path, workflow, monkeypatch):
     progress.assert_not_called()
 
 
+@pytest.mark.usefixtures("mock_ollama_client")
 @pytest.mark.parametrize("limit", [200, 1024])
 def test_calculator_proposal_uses_coding_budget_and_waits_for_approval(tmp_path, monkeypatch, limit):
     import httpx
