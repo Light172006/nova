@@ -100,6 +100,15 @@ class Source(BaseModel):
         return self
 
 
+def remap_citations(text: str, numbers: dict[int, int]) -> str:
+    """Rewrite all references in one pass, so a removed ID can never be reused."""
+    def replace(match: re.Match) -> str:
+        number = numbers.get(int(match[1]))
+        return f"[{number}]" if number else "[unverified]"
+
+    return re.sub(r"\[([0-9]{1,9})\]", replace, text)
+
+
 class WebResult(BaseModel):
     """Structured findings payload produced by the web agent."""
 
@@ -127,20 +136,29 @@ class WebResult(BaseModel):
                     break
         return cleaned
 
-    @field_validator("sources")
-    @classmethod
-    def _dedupe_and_cap_sources(cls, value: list[Source]) -> list[Source]:
-        seen: set[str] = set()
-        deduped: list[Source] = []
-        for src in value:
-            key = _normalize_url(src.url)
-            if key in seen:
+    @model_validator(mode="after")
+    def _dedupe_and_cap_sources(self) -> WebResult:
+        self.filter_sources()
+        return self
+
+    def filter_sources(self, allowed: set[str] | None = None) -> None:
+        kept = []
+        positions = {}
+        numbers = {}
+        for old, source in enumerate(self.sources, 1):
+            key = _normalize_url(source.url)
+            if allowed is not None and key not in allowed:
                 continue
-            seen.add(key)
-            deduped.append(src)
-            if len(deduped) == 5:
-                break
-        return deduped
+            if key not in positions:
+                if len(kept) >= 5:
+                    continue
+                kept.append(source)
+                positions[key] = len(kept)
+            numbers[old] = positions[key]
+        self.sources = kept
+        self.summary = _truncate(remap_citations(self.summary, numbers), 1200)
+        self.key_points = [_truncate(remap_citations(p, numbers), 300) for p in self.key_points]
+        self.caveats = _truncate(remap_citations(self.caveats, numbers), 500, collapse_whitespace=False)
 
     @field_validator("caveats")
     @classmethod
@@ -216,28 +234,27 @@ def ground_sources(
     normalized_seen = {
         _normalize_url(u) for u in seen_urls if isinstance(u, str) and u.strip()
     }
-    kept_sources = [
-        src for src in response.result.sources if _normalize_url(src.url) in normalized_seen
-    ]
-    if len(kept_sources) == len(response.result.sources):
+    result = response.result.model_copy()
+    result.filter_sources(normalized_seen)
+    if len(result.sources) == len(response.result.sources):
         return response
 
-    existing_caveats = response.result.caveats
+    existing_caveats = result.caveats
     combined_caveats = (
         f"{existing_caveats} {_UNVERIFIED_SOURCE_CAVEAT}".strip()
         if existing_caveats
         else _UNVERIFIED_SOURCE_CAVEAT
     )
     new_status: Literal["success", "partial", "error"] = (
-        "partial" if response.status == "success" and not kept_sources else response.status
+        "partial" if response.status == "success" and not result.sources else response.status
     )
 
     return WebAgentResponse(
         status=new_status,
         result=WebResult(
-            summary=response.result.summary,
-            key_points=response.result.key_points,
-            sources=kept_sources,
+            summary=result.summary,
+            key_points=result.key_points,
+            sources=result.sources,
             caveats=_truncate(combined_caveats, 500, collapse_whitespace=False),
         ),
         needs_followup=response.needs_followup,

@@ -124,3 +124,91 @@ def test_windows_generation_wait_closes_client_on_interrupt(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         chat._generate_windows([])
     client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("command, transcript", [("/listen", ""), ("record", "/confirm")])
+def test_record_attempt_expires_previous_approval(monkeypatch, capsys, command, transcript):
+    from nova.orchestrator import Orchestrator
+
+    research = Mock(return_value=reply("Unexpected dispatch"))
+    monkeypatch.setattr(Orchestrator, "_research", research)
+    monkeypatch.setattr(cli, "load_settings", lambda _: Settings(allow_cloud=True, allow_web=True))
+    monkeypatch.setattr(cli.VoiceIO, "listen", lambda self: transcript)
+    monkeypatch.setattr(sys, "argv", ["nova", "--text"])
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["latest news", command, "/confirm", "/exit"]))
+    cli.main()
+    research.assert_not_called()
+    assert "No pending" in capsys.readouterr().out
+
+
+def test_startup_distinguishes_independent_stores(monkeypatch, capsys):
+    settings = Settings(activity_enabled=True, profile_enabled=True)
+    monkeypatch.setattr(cli, "load_settings", lambda _: settings)
+    monkeypatch.setattr(sys, "argv", ["nova", "--no-memory"])
+    monkeypatch.setattr("builtins.input", lambda _: "/exit")
+    cli.main()
+    output = capsys.readouterr().out.casefold()
+    assert "memory: off" in output and "activity: on" in output and "profile: on" in output
+    assert "no persistent memory" not in output
+
+
+@pytest.mark.parametrize("operation", ["classify", "source", "embed", "coding"])
+def test_nonstreaming_windows_requests_can_be_interrupted(monkeypatch, operation):
+    from threading import Event
+    from nova import ollama
+
+    started, closed = Event(), Event()
+    client = Mock()
+    client.close.side_effect = closed.set
+
+    def blocked(*args, **kwargs):
+        started.set()
+        assert closed.wait(timeout=3)
+        return ollama.httpx.Response(200, json={})
+
+    class InterruptedQueue(ollama.Queue):
+        def get(self, **kwargs):
+            assert started.wait(timeout=3)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(ollama, "_check_local", lambda model: {})
+    monkeypatch.setattr(ollama.httpx, "Client", Mock(return_value=client))
+    monkeypatch.setattr(ollama.httpx, "post", Mock(side_effect=AssertionError("blocking request")))
+    monkeypatch.setattr(ollama, "Queue", InterruptedQueue)
+    client.post.side_effect = blocked
+    chat = ollama.LocalChat(Settings())
+    calls = {
+        "classify": lambda: chat.is_conversational("hello"),
+        "source": lambda: chat.select_source("quotes", 2),
+        "embed": lambda: ollama.embed("query"),
+        "coding": lambda: chat.propose_code([]),
+    }
+    with pytest.raises(KeyboardInterrupt):
+        calls[operation]()
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("kind", ["edit", "preview", "approved"])
+def test_voice_does_not_narrate_source_or_long_drafts(monkeypatch, capsys, kind, tmp_path):
+    from nova.orchestrator import Orchestrator
+
+    models = ModelManager(Settings(
+        coding_workspace=str(tmp_path), allow_web=True, allow_cloud=True,
+    ))
+    models.chat = Mock()
+    models.chat.propose_code.return_value = "PRIVATE_CODE"
+    voice = Mock()
+    monkeypatch.setattr(cli, "load_settings", lambda _: models.settings)
+    monkeypatch.setattr(cli, "ModelManager", lambda _: models)
+    monkeypatch.setattr(cli, "VoiceIO", lambda _: voice)
+    monkeypatch.setattr(sys, "argv", ["nova", "--voice"])
+    monkeypatch.setattr(Orchestrator, "_research", Mock(return_value=reply("PRIVATE_DRAFT " * 80)))
+    inputs = ["/code app.py | write a sample"] if kind == "edit" else ["/draft sample", "/confirm"]
+    if kind == "approved":
+        inputs.append("/confirm")
+    monkeypatch.setattr("builtins.input", Mock(side_effect=[*inputs, "/exit"]))
+    cli.main()
+    assert "PRIVATE_" in capsys.readouterr().out
+    assert "PRIVATE_" not in str(voice.say.call_args_list)
+    assert voice.say.called

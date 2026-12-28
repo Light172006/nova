@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
+from functools import cached_property
 
 
 @dataclass(frozen=True)
@@ -11,6 +12,11 @@ class Statement:
     session: str
     timestamp: str
     entry_id: str
+
+    @cached_property
+    def terms(self) -> set[str]:
+        # Scope tokenization to this session's evidence. Reset drops the cache.
+        return _terms(self.text)
 
 
 _QUESTION = re.compile(
@@ -46,8 +52,26 @@ def is_statement(text: str) -> bool:
     )
 
 
+_PAST_REFERENCE = re.compile(
+    r"\b(?:(?:did|have|had) (?:i|we)|(?:i|we) (?:was|were|had|used|said|told|mention(?:ed)?|"
+    r"shared|chose|picked|worked|moved|saved)|(?:was|were) (?:my|our|i|we))\b",
+    re.IGNORECASE,
+)
+
+
+def clear_history_question(text: str) -> bool:
+    """Recognize explicit first-person recall without claiming general advice or lookups."""
+    if not _QUESTION.match(text) and not re.match(r"^remind me\b", text, re.I):
+        return False
+    if re.match(r"^(?:remind me|do you remember|what do you remember)\b", text, re.I):
+        return bool(re.search(r"\b(?:my|our|i|we|myself)\b", text, re.I))
+    return bool(_PAST_REFERENCE.search(text))
+
+
 def is_history_question(text: str, has_topic: bool) -> bool:
     """Use the evidence path for recollection, leaving advice and ordinary chat alone."""
+    if clear_history_question(text):
+        return True
     if re.match(r"^(?:remind me|do you remember|what do you remember)\b", text, re.IGNORECASE):
         return True
     if not _QUESTION.match(text) or re.match(
@@ -85,7 +109,7 @@ def _overlap(terms: set[str], words: set[str]) -> float:
 def strong_matches(question: str, sources: list[Statement]) -> list[Statement]:
     """Use lexical support for tentative suggestions, never proximity alone."""
     terms = _terms(question)
-    scores = [_overlap(terms, _terms(source.text)) for source in sources]
+    scores = [_overlap(terms, source.terms) for source in sources]
     # A clarification can supply a distinguishing word shared by just one note.
     best = max(scores, default=0)
     return [row for row, score in zip(sources, scores) if score >= 0.6 and score == best]
@@ -100,11 +124,11 @@ def rank_statements(
 ) -> list[Statement]:
     """Blend lexical and vector matches with proximity to a prior source."""
     terms = _terms(query)
-    topic_terms = _terms(topic.text) if topic else set()
+    topic_terms = topic.terms if topic else set()
     index = next((i for i, s in enumerate(statements) if s == topic), None) if topic else None
     ranked = []
     for i, statement in enumerate(statements):
-        words = _terms(statement.text)
+        words = statement.terms
         lexical = _overlap(terms, words)
         semantic = max(0.0, 1 - distances.get(statement.entry_id, 1))
         nearby = 0.0

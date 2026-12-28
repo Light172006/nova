@@ -111,3 +111,32 @@ def test_ollama_failure_leaves_no_draft_to_approve(workflow, error):
     app.respond("/draft timetable")
     assert app.respond("/confirm").status == "error"
     assert app.respond("/confirm").status == "error"
+
+
+def test_citations_track_filtered_sources_in_research_and_draft(workflow):
+    from agents.web.schemas import ground_sources
+    from nova.orchestrator import render_web
+
+    app, research = workflow
+    result = WebAgentResponse.model_validate({
+        "status": "success", "needs_followup": False,
+        "result": {
+            "summary": "Removed [1]. Kept [2]. Also kept [3].",
+            "key_points": ["Second [2]. Third [4]."],
+            "caveats": "See [4].",
+            "sources": [
+                {"title": title, "url": f"https://example.org/{slug}"}
+                for title, slug in [("Gone", "a"), ("Kept", "b"), ("Copy", "b/"), ("Third", "c")]
+            ],
+        },
+    })
+    research.return_value = ground_sources(result, ["https://example.org/b", "https://example.org/c"])
+    findings = render_web(research.return_value).result
+    assert "Removed [1]" not in findings and "Kept [1]. Also kept [1]." in findings
+    assert "Second [1]. Third [2]." in findings and "See [2]." in findings
+    app.session.models.chat.generate.return_value = "From the third source [2]. Unknown [9]."
+    app.respond("/draft evidence")
+    preview = app.respond("/confirm")
+    assert "Kept [1]" in app.session.models.chat.generate.call_args.args[0][1]["content"]
+    assert "[9]" not in preview.result and "[2] Third" in preview.result
+    assert "From the third source [2]" in app.respond("/confirm").result

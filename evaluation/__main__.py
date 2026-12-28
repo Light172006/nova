@@ -18,12 +18,12 @@ from nova.voice_io import DEFAULT_VOICE
 
 from .performance import performance_report, performance_rows
 from .quality import blind_sheet, quality_report, quality_rows
-from .voice import voice_rows
+from .voice import turn_rows, turn_report, voice_rows
 from .routing import classifier_report, classify_cases, route_cases, routing_report
 
 PACKAGE = Path(__file__).resolve().parent
 RESULTS = PACKAGE / "results"
-SUITES = ("routing", "recall", "coding", "persona", "performance", "voice")
+SUITES = ("routing", "recall", "restart", "coding", "edits", "persona", "performance", "voice", "turns")
 
 
 def _command_output(*args: str) -> str | None:
@@ -198,6 +198,9 @@ def main(argv: list[str] | None = None) -> None:
                         rows = record(performance_rows(tag, chat, reason, max(10, repeat)))
                         performance[tag] = rows
                         report.extend(["", "### Performance", "", *performance_report(rows)])
+                    elif suite == "turns":
+                        rows = record(turn_rows(tag, chat, reason, args.voice_model, args.whisper_model, repeat))
+                        report.extend(["", "### Measured turns", "", *turn_report(rows)])
                     elif suite != "voice":
                         rows = record(quality_rows(suite, tag, chat, reason, repeat, workspace))
                         report.extend(["", f"### {suite.capitalize()}", "", *quality_report(rows)])

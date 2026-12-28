@@ -1,9 +1,11 @@
 """Local Ollama API. Do not follow redirects or inherit system HTTP proxies."""
 import json
 import os
+from collections.abc import Callable
 from contextlib import closing, suppress
 from queue import Empty, Queue
-from threading import Event, Thread
+from threading import Event, Thread, current_thread, main_thread
+from typing import TypeVar
 
 import httpx
 
@@ -15,13 +17,54 @@ class ModelError(RuntimeError):
     """Safe to display without exposing prompts or credentials."""
 
 
-def _post(path: str, model: str, **payload) -> dict:
+T = TypeVar("T")
+
+
+def _windows_request(operation: Callable[[httpx.Client], T]) -> T:
+    # A blocked socket read on Windows can defer Ctrl+C. Keep the console
+    # thread on an interruptible wait and close the dedicated connection.
+    client = httpx.Client(
+        trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+    )
+    results: Queue[T | Exception] = Queue()
+    stopped = Event()
+
+    def request():
+        try:
+            result = operation(client)
+            results.put(result)
+        except Exception as exc:
+            results.put(exc)
+        finally:
+            stopped.set()
+
+    Thread(target=request, daemon=True).start()
     try:
-        response = httpx.post(
-            f"http://127.0.0.1:11434/api/{path}",
-            json={"model": model, **payload},
-            trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
-        )
+        while True:
+            try:
+                result = results.get(timeout=0.05)
+            except Empty:
+                if stopped.is_set() and results.empty():
+                    raise ModelError("Ollama request ended without a result.")
+                continue
+            if isinstance(result, Exception):
+                raise result
+            return result
+    finally:
+        with suppress(OSError, httpx.HTTPError):
+            client.close()
+
+def _post(path: str, model: str, **payload) -> dict:
+    url = f"http://127.0.0.1:11434/api/{path}"
+    body = {"model": model, **payload}
+    try:
+        if os.name == "nt" and current_thread() is main_thread():
+            response = _windows_request(lambda client: client.post(url, json=body))
+        else:
+            response = httpx.post(
+                url, json=body,
+                trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+            )
     except httpx.TimeoutException as exc:
         raise ModelError("Ollama timed out. Try a smaller model or a shorter session.") from exc
     except httpx.HTTPError as exc:
@@ -91,6 +134,7 @@ def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
 class LocalChat:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.last_prompt_tokens: int | None = None
 
     def is_conversational(self, text: str) -> bool:
         """Only an affirmative local intent label may unlock ordinary chat."""
@@ -185,43 +229,14 @@ class LocalChat:
         return self._collect_reply(messages)
 
     def _generate_windows(self, messages: list[Message]) -> str:
-        # A blocked socket read on Windows can defer Ctrl+C. Keep the console
-        # thread on an interruptible wait and close the dedicated connection.
-        client = httpx.Client(
-            trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
-        )
-        results: Queue[str | Exception] = Queue()
-        stopped = Event()
-
-        def request():
-            try:
-                result = self._collect_reply(messages, client=client)
-                results.put(result)
-            except Exception as exc:
-                results.put(exc)
-            finally:
-                stopped.set()
-
-        Thread(target=request, daemon=True).start()
-        try:
-            while True:
-                try:
-                    result = results.get(timeout=0.05)
-                except Empty:
-                    if stopped.is_set() and results.empty():
-                        raise ModelError("Ollama generation ended without a result.")
-                    continue
-                if isinstance(result, Exception):
-                    raise result
-                return result
-        finally:
-            with suppress(OSError, httpx.HTTPError):
-                client.close()
+        return _windows_request(lambda client: self._collect_reply(messages, client=client))
 
     def _collect_reply(self, messages: list[Message], *, client: httpx.Client | None = None) -> str:
         parts = []
         with closing(self.stream_generation(messages, client=client)) as chunks:
             for chunk in chunks:
+                if chunk.get("done") is True:
+                    self.last_prompt_tokens = chunk.get("prompt_eval_count")
                 message = chunk.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
                 if isinstance(content, str):

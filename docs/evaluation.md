@@ -26,7 +26,7 @@ The Windows run used commit `067544a`, Python 3.12.10, Ollama 0.40.8, and an NVI
 
 ## Interruption baseline
 
-Injecting `KeyboardInterrupt` into generation, speech, and recording separately caused the current CLI to exit after the first prompt in each case. This reproduced the behavior through the CLI using test doubles. The physical Windows Ctrl+C path and stop latency are **not run**. The production generation request blocks on a non-streaming response, so the point at which Windows delivers the interrupt is still unverified.
+Injecting `KeyboardInterrupt` into generation, speech, and recording separately caused the current CLI to exit after the first prompt in each case. This reproduced the behavior through the CLI using test doubles. The physical Windows Ctrl+C path and stop latency are **not run**. The baseline generation request waited for a non-streaming response. The current adapter streams local replies and collects them before display. Live Windows stop latency remains unverified.
 
 ## Remaining suites
 
@@ -138,3 +138,29 @@ The upload covered `gemma2:9b` Q4_0 at digest `ff02c3702f322b9e075e9568332d96c0a
 Ollama reported CPU-only placement for every measured short sample. Gemma 2 9B made four fewer classifier errors than Gemma 2 2B and matched one additional coding fixture. Recall was unchanged. Its median warm short reply took 4.264 s on CPU, compared with 0.695 s for Gemma 2 2B on GPU and 1.472 s for that model's earlier CPU baseline. Keep Gemma 2 2B as the default for interactive use. Gemma 2 9B can be evaluated further where classifier accuracy takes priority over response time.
 
 Near-context calibration again produced no samples. The upload did not include a Qwen3 8B run or 9B voice or persona results.
+
+## v0.1 regression checks
+
+Use the original `recall` and `coding` suites for comparison with the historical scores. Additional suites use separate case files and the same JSONL and Markdown report formats.
+
+```powershell
+python -m evaluation --models gemma2:2b --suite routing recall restart coding edits turns performance
+python -m evaluation.recall_benchmark
+```
+
+- `restart` needs the memory dependencies and locally installed `all-minilm`. A child process saves synthetic turns in temporary Chroma storage and exits. A fresh session reopens that store and asks through the production router. A tentative answer counts as a miss.
+- `edits` adds two multi-line changes and two invalid requests. Expected rejection requires the specified error and unchanged file bytes.
+- `turns` measures elapsed time from text input to the full reply, and separately from a synthetic WAV through transcription, routing, reply generation and the first nonempty synthesized chunk. It excludes microphone capture, playback and adapter initialization. Voice samples require cached assets. Component sums under `voice` are estimates.
+- Near-context calibration uses a bounded search over padding length. A measured sample must occupy at least 80% of context and leave room for the configured output. A probe can report its prompt count without producing visible text. A timed reply still requires visible output.
+
+### Synthetic recall performance
+
+The isolated Linux checks used Python 3.12.16, temporary Chroma storage, deterministic 384-dimensional vectors and a common vocabulary across records. Each run loaded metadata once, then measured one first lookup and four warm lookups. Times include vector search and ranking. Embedding inference, model selection and user data were excluded.
+
+| Records | Metadata before / after (ms) | First lookup before / after (ms) | Warm median before / after (ms) |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 14.30 / 14.39 | 11.58 / 11.70 | 11.29 / 4.24 |
+| 10,000 | 185.55 / 175.10 | 139.98 / 145.13 | 104.54 / 48.44 |
+| 50,000 | 2,908.35 / 2,650.26 | 569.37 / 693.40 | 574.14 / 292.69 |
+
+The [initial run](https://github.com/Light172006/nova/actions/runs/52175735704) and [cached run](https://github.com/Light172006/nova/actions/runs/52176213666) ran on separate hosted workers during the regression tests. The first ranking builds the per-session term cache. Repeated queries were faster at all three sizes, with a higher first-query cost and additional memory usage. The 50,000-record warm median still exceeds 100 ms. Windows hardware and model latency require a separate run.

@@ -6,8 +6,9 @@ import yaml
 from pydantic import ValidationError
 
 from .chat import PERSONA, ChatSession
+from .coding import PendingEdit
 from .models import ModelManager
-from .orchestrator import Orchestrator
+from .orchestrator import DraftPreview, Orchestrator
 from .settings import load_settings
 from .voice_io import VoiceIO
 
@@ -52,9 +53,9 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         print("Voice mode. Type /listen to record, or enter a message.")
     print(f"Nova | Ollama | {settings.local_model} | /help or /exit")
     print(
-        "Local memory enabled. /reset keeps saved exchanges."
-        if session.memory is not None
-        else "Session only. No persistent memory."
+        f"Conversation memory: {'on (/reset keeps saved exchanges)' if session.memory is not None else 'off'}"
+        f" | Activity: {'on' if settings.activity_enabled else 'off'}"
+        f" | Profile: {'on' if settings.profile_enabled else 'off'}"
     )
     while True:
         try:
@@ -64,6 +65,8 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         response_returned = False
         try:
             if text.lower() in {"/listen", "record"}:
+                # Starting a recording consumes the next input, even on device failure.
+                runtime.pending = None
                 print("Listening for one message…")
                 text = voice.listen()
                 if not text:
@@ -75,12 +78,20 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
             if text.lower() in {"exit", "quit", "/exit"}:
                 break
             if text:
+                approving_draft = text.casefold() == "/confirm" and isinstance(runtime.pending, DraftPreview)
                 reply = runtime.respond(text)
                 label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
                 print(f"{label[reply.status]}:", reply.result, flush=True)
                 response_returned = True
                 if speak and reply.status != "error" and text.lower() != "/help":
-                    voice.say(reply.result)
+                    if isinstance(runtime.pending, PendingEdit):
+                        voice.say("File preview ready. Review the change in the terminal before confirming.")
+                    elif isinstance(runtime.pending, DraftPreview) and len(reply.result) > 400:
+                        voice.say("Draft ready. Review it in the terminal before confirming.")
+                    elif approving_draft and len(reply.result) > 400:
+                        voice.say("Draft approved and ready to copy.")
+                    else:
+                        voice.say(reply.result)
         except KeyboardInterrupt:
             runtime.pending = None
             runtime.awaiting_city = False

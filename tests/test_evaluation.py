@@ -152,3 +152,125 @@ def test_performance_collects_stream_duration_and_counts():
     assert 0 <= result["first_token_s"] <= result["wall_s"]
     assert result["tokens_per_s"] == 40
     assert result["ollama"]["load_duration"] == 123
+
+
+def test_warm_ranking_reuses_statement_terms(monkeypatch):
+    from unittest.mock import Mock
+    from nova import recall
+
+    notes = [recall.Statement(f"I packed notebook {i}", "test", str(i), str(i)) for i in range(50)]
+    expected = recall.rank_statements("Which notebook did I pack?", notes, {}, None, 4)
+    tokenize = Mock(wraps=recall._terms)
+    monkeypatch.setattr(recall, "_terms", tokenize)
+    assert recall.rank_statements("Which notebook did I pack?", notes, {}, None, 4) == expected
+    assert tokenize.call_count <= 1
+
+
+@pytest.mark.parametrize("density", [1, 2, 4, 8])
+def test_near_context_converges_even_if_server_clips_large_probes(monkeypatch, density):
+    from evaluation import performance
+    from nova.ollama import LocalChat
+    from nova.settings import Settings
+
+    chat = LocalChat(Settings())
+
+    def clipped(_chat, prompt, *, calibration=False):
+        tokens = min(8192, density * len(prompt.split()) + 10)
+        return {"ollama": {"prompt_eval_count": tokens}}
+
+    monkeypatch.setattr(performance, "_generate", clipped)
+    count = performance._near_prompt(chat, "Reply")
+    tokens = clipped(chat, performance._large_text(count, "Reply", 1))["ollama"]["prompt_eval_count"]
+    assert 0.80 * 8192 <= tokens <= 8192 - 200
+
+
+def test_restart_suite_uses_isolated_persistence(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from evaluation import restart
+    from evaluation.quality import load_cases
+    from nova.ollama import LocalChat
+    from nova.settings import Settings
+
+    case = load_cases("restart")[0]
+    chat = LocalChat(Settings())
+    run = subprocess.run
+    stages = []
+
+    def isolated_worker(args, **kwargs):
+        if args[1:3] != ["-m", "evaluation.restart"]:
+            return run(args, **kwargs)
+        stages.append(args[-1])
+        script = """
+import runpy
+import sys
+import agents.chat.memory as memory
+from nova.ollama import LocalChat
+
+def unexpected(*_):
+    raise AssertionError("Recall should use saved evidence without classification or generation")
+
+memory.embed = lambda _: [0.2, 0.3]
+LocalChat.generate = (lambda *_: "Stored.") if sys.argv[-1] == "seed" else unexpected
+LocalChat.select_source = lambda *_: 1
+LocalChat.is_conversational = unexpected
+runpy.run_module("evaluation.restart", run_name="__main__")
+"""
+        return run([sys.executable, "-c", script, *args[3:]], **kwargs)
+
+    monkeypatch.setattr(restart.subprocess, "run", isolated_worker)
+    result = restart.restart_case(chat, case, tmp_path)
+    assert result["outcome"] == "correct"
+    assert stages == ["seed", "query"]
+    assert not list(tmp_path.iterdir())
+
+
+def test_extended_edits_measure_multiline_and_rejection(tmp_path):
+    from unittest.mock import Mock
+    from evaluation.quality import coding_case, load_cases
+
+    cases = load_cases("edits")
+    assert any(case.get("end", 0) > case["line"] for case in cases)
+    assert any("reject" in case for case in cases)
+    for case in cases:
+        model = Mock()
+        if "reject" not in case:
+            model.propose_code.return_value = case["replacement"]
+        assert coding_case(model, case, tmp_path)["outcome"] == "correct"
+        if "reject" in case:
+            model.propose_code.assert_not_called()
+
+
+def test_turn_timing_measures_the_pipeline(monkeypatch):
+    from unittest.mock import Mock
+    from evaluation import voice
+    from nova.orchestrator import reply
+
+    clock = iter([1.0, 2.0, 4.0, 9.0])
+    monkeypatch.setattr(voice, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(voice, "_transcribe", lambda *_: {"transcript": "heard"})
+    app = Mock()
+    app.respond.return_value = reply("Answer")
+    tts = Mock()
+    tts.audio_chunks.return_value = (chunk for chunk in [b"", b"x"])
+    case = {"text": "hello", "wav": "synthetic.wav"}
+    assert voice.timed_turn(app, case)["wall_s"] == 1.0
+    app.respond.assert_called_once_with("hello")
+    assert voice.timed_turn(app, case, Mock(), tts)["wall_s"] == 5.0
+    app.respond.assert_called_with("heard")
+    tts.audio_chunks.assert_called_once_with("Answer")
+
+
+def test_calibration_uses_token_counts_even_when_first_token_is_invisible(monkeypatch):
+    from evaluation import performance
+    from nova.ollama import LocalChat, ModelError
+    from nova.settings import Settings
+
+    def silent_stream(self, messages):
+        yield {"done": True, "prompt_eval_count": 7040}
+
+    monkeypatch.setattr(LocalChat, "stream_generation", silent_stream)
+    chat = LocalChat(Settings())
+    assert performance._near_prompt(chat, "Reply") > 0
+    with pytest.raises(ModelError, match="visible token"):
+        performance._generate(chat, "Reply")

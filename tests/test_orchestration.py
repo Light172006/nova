@@ -32,7 +32,7 @@ def runtime(web=True, cloud=True):
         ("what day is it?", "date"),
         ("What's the latest release?", "preview"),
         ("search the web for pandas", "preview"),
-        ("what was my latest project?", "classify"),
+        ("what was my latest project?", "chat"),
         ("/chat latest news", "chat"),
         ("/web astronomy", "web"),
         ("/web", "invalid"),
@@ -196,7 +196,7 @@ def test_clock_typos_use_system_clock_without_model(question):
     [
         ("what tide is it?", "preview"),
         ("what time was it?", "preview"),
-        ("what time did I leave?", "classify"),
+        ("what time did I leave?", "chat"),
         ("/chat whta time is it?", "chat"),
     ],
 )
@@ -300,3 +300,73 @@ def test_fresh_question_with_web_disabled_does_not_guess():
     assert result.status == "error"
     assert "Web research is disabled" in result.result
     app.session.models.chat.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("question", [
+    "Which workshop did I mention earlier?",
+    "What was the repository I was working on?",
+    "Remind me what I packed yesterday.",
+    "Do you remember which city I moved to?",
+    "What did I say about my bike?",
+    "Could you remind me what I said about my bike?",
+])
+def test_personal_history_precedes_classifier(question):
+    app = runtime()
+    app.session.memory = Mock()
+    app.session.memory.user_statements.return_value = []
+    app.session.memory.retrieve_relevant.return_value = []
+    answer = app.respond(question)
+    app.session.models.chat.is_conversational.assert_not_called()
+    app.session.memory.user_statements.assert_called_once()
+    assert answer.needs_followup and app.pending is None
+
+
+@pytest.mark.parametrize("web,cloud", [(False, False), (False, True), (True, False)])
+def test_no_web_ambiguous_turn_is_local_and_disclosed(web, cloud):
+    app = runtime(web, cloud)
+    app._research = Mock()
+    app.session.models.chat.is_conversational.return_value = False
+    result = app.respond("I could use some ideas")
+    assert result.status == "success" and "local reply" in result.result
+    assert "web" in result.result.lower() and "off" in result.result.lower()
+    assert app.pending is None
+    app._research.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["Open source is better for me.", "Close call today at work!"])
+def test_ordinary_sentences_avoid_automation(text):
+    app = runtime()
+    app.automation.request = Mock(side_effect=AssertionError("unexpected automation"))
+    app.session.models.chat.is_conversational.return_value = True
+    assert route(text).action != "automation"
+    assert app.respond(text).result == "local reply"
+
+
+def test_configured_multiword_target_still_works():
+    app = runtime()
+    app.automation.folders["my work folder"] = "unused"
+    app.automation.request = Mock(return_value=(None, None))
+    app.respond("Open my work folder")
+    app.automation.request.assert_called_once()
+
+
+@pytest.mark.parametrize("text", [
+    "close call today at work",
+    "Had a close call on the way home",
+    "Near miss yesterday at work",
+])
+def test_personal_incident_stays_local_with_web_enabled(text):
+    app = runtime()
+    app.session.models.chat.is_conversational.return_value = False
+    app._research = Mock()
+    assert app.respond(text).result == "local reply"
+    assert app.pending is None
+    app.session.models.chat.is_conversational.assert_not_called()
+    app._research.assert_not_called()
+
+
+def test_incident_lookup_still_previews_research():
+    app = runtime()
+    answer = app.respond("What is the latest news about the close call at the airport?")
+    assert answer.needs_followup
+    assert app.pending is not None

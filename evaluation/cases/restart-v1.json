@@ -1,0 +1,19 @@
+[
+  {
+    "id": "project-restart",
+    "statements": [
+      "I keep spare batteries in the desk drawer.",
+      "I built the spectral classifier for the Aurora project."
+    ],
+    "question": "What did I build for the Aurora project?",
+    "expected": "I built the spectral classifier for the Aurora project."
+  },
+  {
+    "id": "preference-restart",
+    "statements": [
+      "My favorite tea is jasmine."
+    ],
+    "question": "What is my favorite tea?",
+    "expected": "Your favorite tea is jasmine."
+  }
+]

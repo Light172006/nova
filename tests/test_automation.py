@@ -309,3 +309,17 @@ def test_desktop_launch_requires_exact_registered_item(monkeypatch):
     with pytest.raises(AutomationError, match="not found"):
         Windows().launch("ChromeOther", [])
     other.InvokeVerb.assert_not_called()
+
+
+@pytest.mark.parametrize("broken", ["resolution", "launch"])
+def test_routine_reports_every_step_after_failure(desktop, broken):
+    app, backend, *_ = desktop
+    if broken == "resolution":
+        app.automation.folders["documents"] = "relative"
+    else:
+        backend.launch.side_effect = [AutomationError("not registered"), None]
+    result = app.respond("/routine start coding")
+    assert result.status == "partial"
+    assert len(result.result.splitlines()) == 2
+    assert "editor:" in result.result and "Documents:" in result.result
+    assert "failed" in result.result and "requested" in result.result

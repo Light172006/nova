@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from .context import build_prompt, cost, recent_pairs
+from .context import build_prompt, calibrated_ratio, cost, recent_pairs
 from .contracts import AgentResponse, Message
 from .identity import question_key, stated_fact
 from .models import ModelError, ModelManager
@@ -41,6 +41,7 @@ class ChatSession:
         self.reset()
 
     def reset(self) -> None:
+        self._ratio = 1.0
         self._facts: dict[str, str] = {}
         self._loaded_facts = False
         self._topic: Statement | None = None
@@ -172,9 +173,12 @@ class ChatSession:
             blocks = []
             if answer is None:
                 blocks = [recalled] if recalled else self._recall(text)
-            prompt, raw = build_prompt(settings, self.history, text, blocks)
+            prompt, raw = build_prompt(settings, self.history, text, blocks, self._ratio)
             if answer is None:
                 answer = self.models.chat.generate(prompt).strip()
+                if answer:
+                    measured = getattr(self.models.chat, "last_prompt_tokens", None)
+                    self._ratio = calibrated_ratio(prompt, measured)
             if not answer:
                 raise ModelError("The model returned an empty reply. Try again.")
         except ModelError as exc:
@@ -199,8 +203,8 @@ class ChatSession:
             self._facts[key] = value
         raw.append({"role": "assistant", "content": answer})
         system = raw[:1] if self.persona else []
-        remaining = settings.context_tokens - sum(map(cost, system))
-        self.history = system + recent_pairs(raw[len(system) :], remaining)
+        remaining = settings.context_tokens - sum(cost(m, self._ratio) for m in system)
+        self.history = system + recent_pairs(raw[len(system) :], remaining, self._ratio)
         if self.memory is not None:
             try:
                 saved = self.memory.store_turn(text, answer, session_id=self.session_id)

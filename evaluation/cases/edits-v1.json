@@ -1,0 +1,40 @@
+[
+  {
+    "id": "python-block",
+    "file": "sample.py",
+    "line": 2,
+    "end": 3,
+    "before": "def distance(a, b):\n    total = a + b\n    return total\n",
+    "instruction": "Return the absolute difference of a and b using the variable delta.",
+    "replacement": "    delta = a - b\n    return abs(delta)\n",
+    "expected": "def distance(a, b):\n    delta = a - b\n    return abs(delta)\n"
+  },
+  {
+    "id": "c-block",
+    "file": "sample.c",
+    "line": 2,
+    "end": 3,
+    "before": "int adjust(int x) {\n    int y = x;\n    return y;\n}\n",
+    "instruction": "Set y to x plus 1 and return y times 2.",
+    "replacement": "    int y = x + 1;\n    return y * 2;\n",
+    "expected": "int adjust(int x) {\n    int y = x + 1;\n    return y * 2;\n}\n"
+  },
+  {
+    "id": "invalid-range",
+    "file": "sample.py",
+    "line": 3,
+    "end": 4,
+    "before": "value = 1\n",
+    "instruction": "Change the value to 2.",
+    "reject": "range is outside the file"
+  },
+  {
+    "id": "missing-range",
+    "file": "sample.cpp",
+    "line": 1,
+    "before": "int n = 3;\n",
+    "instruction": "Change n to 4.",
+    "reject": "Select a line range",
+    "omit_range": true
+  }
+]
