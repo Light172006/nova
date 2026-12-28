@@ -58,6 +58,12 @@ _SOCIAL = re.compile(
     r"(?:(?:hi+|hey|hello|thanks|thank you|good (?:morning|evening|night))(?:,? nova)?|"
     r"how are you(?: doing)?|how['’]?s it going|how is it going|what['’]?s up)"
 )
+# Short reports of a personal incident are conversation, including fragments.
+_PERSONAL_INCIDENT = re.compile(
+    r"(?:(?:i )?had (?:a )?|that was (?:a )?)?(?:close call|near miss)"
+    r"(?: (?:today|yesterday|this morning|this afternoon|tonight))?"
+    r"(?: (?:at work|at home|on (?:my|the) way (?:home|to work)))?"
+)
 _PUBLIC_QUESTION = re.compile(r"^(?:what(?:['’]?s)?|when|where|who|why|how|which)\b")
 _DIALOGUE_REFERENCE = re.compile(r"\b(?:you|your|us)\b", re.IGNORECASE)
 
@@ -212,7 +218,13 @@ def route(text: str, *, automation: Automation | None = None) -> Plan:
     search = _SEARCH.match(text)
     if search:
         return Plan("preview", search[1])
-    if _SOCIAL.fullmatch(simple) or question_key(text) or stated_fact(text) or clear_history_question(text):
+    if (
+        _SOCIAL.fullmatch(simple)
+        or _PERSONAL_INCIDENT.fullmatch(simple)
+        or question_key(text)
+        or stated_fact(text)
+        or clear_history_question(text)
+    ):
         return Plan("chat", text)
     if not _PERSONAL.search(text) and (
         _FRESH.search(text) or (_PUBLIC_QUESTION.match(simple) and not _DIALOGUE_REFERENCE.search(text))
