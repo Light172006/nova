@@ -1,10 +1,10 @@
 # NOVA desktop milestones 01–02 engineering handoff
 
-**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+**Current Windows evidence** — Milestone 01 is accepted. D1, D3, D4 and D5 are approved on the [closure review timelines](desktop-closure.md). The [targeted D2 report](desktop-network.md) records the network findings and outstanding decision.
 
 ## Scope and source
 
-The original foundation and 17-file follow-up were committed and pushed through `f8e6dac`. This closure review is uncommitted in a detached worktree based on that revision. Preserve both worktrees. Do not apply the old follow-up patch to this revision. Do not start milestone 03 without the user's decision.
+The original foundation and 17-file follow-up were committed and pushed through `f8e6dac`. The closure review and D2 work are on `feat/nova-desktop-network-closure`. Preserve both worktrees. Do not apply the old follow-up patch to this revision. Do not start milestone 03 without the user's decision.
 
 Read [the plan](ui-plan.md), [baseline](desktop-baseline.md), [shell procedures](desktop-shell.md), [verification report](desktop-verification.md), and [single-instance design](desktop-single-instance-design.md). The newer Windows follow-ups in those documents supersede historical Linux statements. The latest result is **REQUEST CHANGES**, not milestone acceptance.
 

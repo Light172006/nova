@@ -1,6 +1,6 @@
 # Windows closure review for milestones 01 and 02
 
-30 December 2026 · **REQUEST CHANGES**. Milestone 01 has the baseline evidence specified in [the plan, section 9](ui-plan.md). Milestone 02 has a working release and measured headroom. Repeating a cached launch under confirmed network denial remains an explicit open gate. No deferrals are approved. No milestone 03 code was added.
+30 December 2026 · **REQUEST CHANGES**. Milestone 01 was accepted. D1, D3, D4 and D5 were subsequently approved for the timelines below. See the [targeted D2 report](desktop-network.md) for the latest offline and network evidence. No milestone 03 code was added.
 
 ## Provenance and scope
 
