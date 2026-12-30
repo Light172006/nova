@@ -42,12 +42,28 @@ def powershell(script):
                            text=True, timeout=20, creationflags=sp.CREATE_NO_WINDOW).strip()
 
 
-def routes():
-    return int(powershell("""
+def physical_names():
+    names = powershell('Get-NetAdapter -Physical | ForEach-Object { $_.Name }').splitlines()
+    require(names and set(names) <= set(psutil.net_if_stats()), 'Cannot identify physical links')
+    return names
+
+
+def links_up(names):
+    stats = psutil.net_if_stats()
+    return sum(1 for name in names if name in stats and stats[name].isup)
+
+
+def snapshot():
+    # Virtual adapters may retain routes while the actual uplink is down.
+    data = powershell("""
 $up = @(Get-NetAdapter -Physical | Where-Object Status -eq Up)
 $routes = @(Get-NetRoute | Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0','::/0') })
-$up.Count + $routes.Count
-"""))
+Write-Output $up.Count
+Write-Output $routes.Count
+""")
+    physical, routes = map(int, data.splitlines())
+    log(physical_up=physical, default_routes=routes)
+    require(physical == 0, 'Physical uplink online')
 
 
 def probe():
@@ -121,7 +137,10 @@ def trial(index, offline):
 
     watcher = threading.Thread(target=monitor, daemon=True)
     watcher.start()
-    primary = handle = None
+    primary = handle = held = None
+    kernel = c.WinDLL('kernel32')
+    kernel.OpenProcess.restype = c.c_void_p
+    exit_code = c.c_uint32(259)
     try:
         require(first.wait(15) == 0, 'Cached launcher failed')
         for _ in range(100):
@@ -134,6 +153,8 @@ def trial(index, offline):
                 break
             time.sleep(.1)
         require(handle, 'No NOVA window')
+        held = c.c_void_p(kernel.OpenProcess(0x101000, 0, primary.pid))
+        require(held, 'Cannot hold process for exit check')
         time.sleep(2)
         check_content(handle)
         h = c.c_void_p(handle)
@@ -158,10 +179,18 @@ def trial(index, offline):
             USER.PostMessageW(c.c_void_p(handle), 16, 0, 0)
         stop.set()
         watcher.join()
-        _, alive = psutil.wait_procs(tracked, timeout=15)
+        deadline = CLOCK() + 15
+        if held:
+            try:
+                if kernel.WaitForSingleObject(held, 15000) == 0:
+                    require(kernel.GetExitCodeProcess(held, c.byref(exit_code)), 'Exit check failed')
+            finally:
+                kernel.CloseHandle(held)
+        _, alive = psutil.wait_procs(tracked, timeout=max(0, deadline - CLOCK()))
+        log(host_exit=exit_code.value)
         log(trial=index, sampled=names, survivors=[p.pid for p in alive], errors=errors)
     require(not errors and not alive, 'Incomplete process coverage or cleanup')
-    require(primary.returncode == 0, 'Abnormal host exit')
+    require(exit_code.value == 0, 'Abnormal host exit')
     require('msedgewebview2.exe' in names.values(), 'Missing browser observations')
     require(not any(n.lower().startswith(('node', 'python', 'vite', 'npm', 'cargo'))
                     for n in names.values()), 'Unexpected worker or build tool')
@@ -169,6 +198,7 @@ def trial(index, offline):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--notify', action='store_true')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--wait', action='store_true')
     mode.add_argument('--rehearse', action='store_true')
@@ -176,14 +206,15 @@ def main():
     OUTPUT.mkdir(parents=True)
     print(OUTPUT, flush=True)
     log(rehearsal=args.rehearse, sha256=hashlib.sha256(EXE.read_bytes()).hexdigest())
+    adapters = physical_names()
     if args.wait:
         deadline = CLOCK() + 900
         log(armed=True, online_baseline=probe())
-        while routes() != 0:
+        while links_up(adapters) or probe():
             require(CLOCK() < deadline, 'Timed out waiting for disconnect')
-            time.sleep(2)
+            time.sleep(.25)
     if args.rehearse:
-        log(online_routes=routes(), online_baseline=probe())
+        log(online_physical=links_up(adapters), online_baseline=probe())
         trial(0, False)
         return 'REHEARSAL ONLY'
     end = threading.Event()
@@ -192,14 +223,15 @@ def main():
     def guard():
         try:
             while not end.is_set():
-                require(not probe(), 'External TCP available')
+                require(not links_up(adapters) and not probe(), 'Physical link or external TCP available')
                 end.wait(.3)
         except Exception as exc:
             failures.append(str(exc))
 
     for i in (1, 2):
-        require(routes() == 0 and not probe(), 'Disconnect all external links first')
-        log(trial=i, pre_default_routes_and_up_physical=0)
+        snapshot()
+        require(not links_up(adapters) and not probe(), 'Disconnect all external links first')
+        log(trial=i, pre_external_unreachable=True)
         end.clear()
         thread = threading.Thread(target=guard, daemon=True)
         thread.start()
@@ -208,17 +240,26 @@ def main():
         finally:
             end.set()
             thread.join()
-        require(not failures and routes() == 0 and not probe(), 'Connectivity or probe failure')
-        log(trial=i, post_default_routes_and_up_physical=0)
+        snapshot()
+        require(not failures and not links_up(adapters) and not probe(), 'Connectivity or probe failure')
+        log(trial=i, post_external_unreachable=True)
     return 'PASS'
 
 
 if __name__ == '__main__':
+    import sys
+
+    def notify(text):
+        if '--notify' in sys.argv:
+            USER.MessageBoxW(None, text, 'NOVA offline test', 0x40000)
+
     try:
         status = main()
     except Exception as exc:
         if OUTPUT.is_dir():
             log(result='INCOMPLETE', reason=str(exc))
+        notify('Test stopped. Please reconnect now. Results were saved locally.')
         raise
     log(result=status)
     print(status, flush=True)
+    notify('Test finished. Please reconnect now. Result: ' + status)

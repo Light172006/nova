@@ -1,6 +1,6 @@
 # Windows per-user single-instance design
 
-**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Two [disconnected launches](desktop-network.md) passed. Runtime traffic remains open. Real cross-session verification is deferred under D3.
 
 The Windows host uses the current process token's user SID to name a `Global\NOVA.Desktop.Instance.<SID>` mutex. It creates a session-local `Local\NOVA.Desktop.Owner.<SID>` memory mapping containing the primary process ID. Both objects use explicit protected DACLs granting full object access only to that SID and SYSTEM. The host checks the owner, protected-DACL flag, and exact DACL of an object before using it. Creation errors, pre-existing local owner records, access failures, and mismatched security descriptors fail closed.
 

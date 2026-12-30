@@ -6,7 +6,7 @@ The tested release SHA-256 was `ee53b4d2125633609dc95ed869c87c1742f7527e9fc548e3
 
 | Check | Result | Basis |
 | --- | --- | --- |
-| Offline cached launch | NOT TESTED | Online rehearsal passed. No completed disconnected trials recorded. |
+| Offline cached launch | PASS | Two disconnected launches, duplicate activation, visible page checks and cleanup passed. |
 | Unexpected application-originated traffic | PASS | No unexpected app request identified in the static shell or traced asset loads. Scope is the tested startup and observation windows. |
 | WebView2 runtime background traffic | UNRESOLVED | Configuration requests identified. The browser process also connected outside the Chromium log. Purpose and payload of the second pattern are unknown. |
 
@@ -39,6 +39,17 @@ Keep local-only rendering, the sandbox, TLS, security updates and SmartScreen. E
 
 ## Cached launch test
 
+**Verified offline on 30 December 2026.** Windows WLAN events 8003 and 8001 bracketed the two launches from 17:01:59 to 17:03:06 local time. The test observed zero physical adapters up and two default routes at all four trial boundaries. This explains why demanding zero routes is unreliable on this laptop. All 68 offline probe rounds from 17:01:59.547 to 17:02:32.156 failed to reach any of the three previously reachable TCP 443 targets (1.1.1.1, 8.8.8.8 and 2606:4700:4700::1111). Loopback succeeded every time. No sampled established external socket in the NOVA/WebView2 trees. These observations establish that startup does not require the online requests or runtime dependency downloads. They do not identify the contents of the online connections.
+
+| Trial | Local interval | Primary / duplicate PID | UI checks and shutdown |
+| --- | --- | --- | --- |
+| 1 | 17:02:01–17:02:16 | 31880 / 30624 | Visible heading, description and status before and after restore, responsive foreground primary, exit 0, zero survivors |
+| 2 | 17:02:17–17:02:32 | 30828 / 33572 | Same checks passed, exit 0, zero survivors |
+
+Both trials ran the real cached batch launcher with only Windows system tools on PATH. The observed trees included six WebView2 processes per primary and no Node, Vite, Python worker or package manager. No monitoring errors. The log is local at `evaluation/results/offline-20261230-170113/events.jsonl` with SHA-256 `48715aedfe7e0dcd96ceb9ac332674c86253ecb844b12781e30fb1223b6027b2`.
+
 `py -3.12 tests/windows_offline.py --rehearse` passed online. UI Automation verified the visible heading, description and status before and after minimize and duplicate activation. The launcher worked with only system tools on PATH. No sampled Node, Vite or Python worker descendant, no surviving tracked process. The Python observer runs outside that tree. Online baseline TCP probes reached both IPv4 targets and the IPv6 target, and loopback worked. A rehearsal cannot establish offline operation.
 
-`py -3.12 tests/windows_offline.py --wait` waits up to 15 minutes for manual disconnection. Run without arguments when already disconnected. The script requires zero active physical adapters and zero IPv4/IPv6 default routes before and after each trial. It checks TCP reachability repeatedly during the launches and checks a local loopback connection. It never changes network settings. Leave the desktop untouched until both trials finish. Inspect the timestamped `evaluation/results/offline-*/events.jsonl` on the same laptop. Each trial requires visible accessible page elements, one restored foreground primary, responsiveness, normal exit and tracked cleanup within 15 s. Sampled process checks can miss very short-lived children. Accessibility checks do not assess pixel fidelity.
+The first watcher required no default routes and no active physical links simultaneously. Windows recorded Wi-Fi disconnection from 16:58:57 to 16:59:17 but the condition never triggered. No launch occurred in this interval. A subsequent rehearsal exposed a race reading a terminated process through psutil. The revised test holds a process handle through exit and passed its online rehearsal.
+
+`py -3.12 tests/windows_offline.py --wait --notify` waits up to 15 minutes for manual disconnection and displays a completion message. Run without arguments when already disconnected. It checks physical links and probes two IPv4 and one IPv6 address on TCP 443 throughout each trial. All three probes were reachable before disconnect. It also checks loopback and records default route counts at trial boundaries because a virtual route alone does not establish internet access. It never changes network settings. Leave the desktop untouched until both trials finish. Inspect the timestamped `evaluation/results/offline-*/events.jsonl` on the same laptop. Each trial requires visible accessible page elements, one restored foreground primary, responsiveness, normal exit and tracked cleanup within 15 s. Sampled process checks can miss very short-lived children. Accessibility checks do not assess pixel fidelity.
