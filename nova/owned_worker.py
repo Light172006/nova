@@ -2,6 +2,7 @@
 import ctypes as c
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -27,9 +28,13 @@ def digest(path):
 
 def snapshot(source, dest):
     """Copy only local manifests and verified blobs. Publish manifests last."""
+    source, dest = source.resolve(), dest.resolve()
+    if source.is_relative_to(dest) or dest.is_relative_to(source):
+        raise ModelError("The installed and owned model stores must be separate.")
     for tag in MODELS:
         manifest = source / LIBRARY / tag
         if not manifest.is_file() and tag.startswith("all-minilm/"):
+            (dest / LIBRARY / tag).unlink(missing_ok=True)
             continue
         raw = manifest.read_bytes()
         spec = json.loads(raw)
@@ -114,12 +119,31 @@ def resident(client, listener):
 
 
 def unload(client, listener):
-    for item in resident(client, listener):
-        name = item["name"]
-        request(client, listener, "generate",
-                {"model": name, "prompt": "", "keep_alive": 0, "stream": False})
-    while resident(client, listener):
+    deadline = time.monotonic() + 5
+    last_error = None
+    sent = set()
+    while time.monotonic() < deadline:
+        try:
+            models = resident(client, listener)
+            if not models:
+                return
+            for item in models:
+                name = item["name"]
+                if name in sent or time.monotonic() >= deadline:
+                    continue
+                try:
+                    request(client, listener, "generate",
+                            {"model": name, "prompt": "", "keep_alive": 0, "stream": False})
+                    sent.add(name)
+                except httpx.HTTPError as exc:
+                    # Keep attempting other residents even if one runner is busy.
+                    last_error = exc
+        except httpx.HTTPError as exc:
+            last_error = exc
         time.sleep(.1)
+    if last_error is not None:
+        raise last_error
+    raise ModelError("Timed out waiting for empty owned residency.")
 
 
 def worker(client, listener, status, smoke):
@@ -151,7 +175,8 @@ def worker(client, listener, status, smoke):
     if not isinstance(size, int) or not isinstance(vram, int) or not 0 <= vram <= size or not size:
         raise ModelError("Invalid model placement.")
     proof = {"state": "ready", "version": version, "digest": placement["digest"],
-             "context": settings.context_tokens, "size": size, "size_vram": vram}
+             "context": settings.context_tokens, "size": size, "size_vram": vram,
+             "worker_pid": os.getpid(), "server_pid": listener.pid, "port": listener.port}
     if smoke:
         chat = LocalChat(settings)
         proof["chat"] = bool(chat.generate([{"role": "user", "content": "Say hello in one word."}]))
@@ -175,9 +200,17 @@ def main():
     scope = _owned_endpoint.set(listener)
     try:
         with httpx.Client(verify=_local_tls_context(), trust_env=False, follow_redirects=False,
-                          timeout=5 if action == "unload" else 90) as client:
+                          timeout=1.5 if action == "unload" else 90) as client:
             if action == "unload":
-                unload(client, listener)
+                try:
+                    unload(client, listener)
+                except Exception as exc:
+                    diagnostic = {"error": type(exc).__name__}
+                    if isinstance(exc, httpx.HTTPStatusError):
+                        diagnostic["status"] = exc.response.status_code
+                    Path(result).with_name("owned-unload.json").write_text(
+                        json.dumps(diagnostic), encoding="utf-8")
+                    raise
             else:
                 worker(client, listener, Path(result), smoke == "1")
     finally:

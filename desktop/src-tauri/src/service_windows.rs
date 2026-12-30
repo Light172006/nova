@@ -8,15 +8,75 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, LPARAM, LRESULT, WAIT_OBJECT_0,
+        WAIT_TIMEOUT, WPARAM,
+    },
+    NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+    },
     System::{JobObjects::*, Threading::*},
+    UI::{
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{PostMessageW, WM_CLOSE, WM_ENDSESSION, WM_NCDESTROY},
+    },
 };
+
+#[derive(Clone, Default)]
+pub struct Lifecycle(Arc<Mutex<Option<Service>>>);
+
+impl Lifecycle {
+    pub fn start(&self, root: PathBuf, smoke: bool) {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner()) =
+            Some(Service::start(root, smoke));
+    }
+
+    pub fn stop(&self) {
+        let service = self
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        drop(service);
+    }
+
+    pub fn attach(&self, window: HWND) -> io::Result<()> {
+        // Called on the window's thread. The subclass owns this reference
+        // until WM_NCDESTROY, or until registration fails.
+        let data = Box::into_raw(Box::new(self.clone()));
+        unsafe {
+            if SetWindowSubclass(window, Some(session_window), 1, data as usize) == 0 {
+                drop(Box::from_raw(data));
+                return Err(io::Error::other("Cannot register session shutdown handler"));
+            }
+        }
+        Ok(())
+    }
+}
+
+unsafe extern "system" fn session_window(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    if message == WM_ENDSESSION && wparam != 0 {
+        (&*(data as *const Lifecycle)).stop();
+        PostMessageW(window, WM_CLOSE, 0, 0);
+    } else if message == WM_NCDESTROY {
+        RemoveWindowSubclass(window, Some(session_window), id);
+        drop(Box::from_raw(data as *mut Lifecycle));
+    }
+    DefSubclassProc(window, message, wparam, lparam)
+}
 
 struct Handle(HANDLE);
 // These kernel handles are owned and only closed by Drop.
@@ -36,6 +96,54 @@ fn check(result: i32) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn foreign_listener(port: u16, server: u32) -> io::Result<bool> {
+    const AF_INET: u32 = 2;
+    let mut bytes = 0;
+    let mut storage: Vec<u32> = Vec::new();
+    for _ in 0..4 {
+        let buffer = if storage.is_empty() {
+            ptr::null_mut()
+        } else {
+            storage.as_mut_ptr().cast()
+        };
+        let result = unsafe {
+            GetExtendedTcpTable(
+                buffer,
+                &mut bytes,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if result == ERROR_INSUFFICIENT_BUFFER {
+            storage.resize((bytes as usize).div_ceil(4), 0);
+            continue;
+        }
+        if result != 0 {
+            return Err(io::Error::from_raw_os_error(result as i32));
+        }
+        let count = storage.first().copied().unwrap_or(0) as usize;
+        if storage.is_empty()
+            || count > (storage.len() - 1) * 4 / mem::size_of::<MIB_TCPROW_OWNER_PID>()
+        {
+            return Err(io::Error::other("Invalid TCP listener table"));
+        }
+        let rows = unsafe {
+            std::slice::from_raw_parts(
+                storage.as_ptr().add(1).cast::<MIB_TCPROW_OWNER_PID>(),
+                count,
+            )
+        };
+        return Ok(rows.iter().any(|row| {
+            u16::from_be(row.dwLocalPort as u16) == port
+                && matches!(row.dwLocalAddr, 0 | 0x0100007f)
+                && row.dwOwningPid != server
+        }));
+    }
+    Err(io::Error::other("TCP listener table changed repeatedly"))
 }
 
 fn wide(s: &OsStr) -> Vec<u16> {
@@ -310,7 +418,7 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
     let cache = root.join("desktop/.cache");
     fs::create_dir_all(&cache)?;
     let status = cache.join("owned-status.json");
-    for name in ["owned-cleanup.json", "owned-pids.txt"] {
+    for name in ["owned-cleanup.json", "owned-unload.json", "owned-pids.txt"] {
         match fs::remove_file(cache.join(name)) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -334,8 +442,7 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
     if !source.is_absolute() || source == models {
         return Err(io::Error::other("Invalid installed model source"));
     }
-    let job = Job::new()?;
-    let python_worker = |mode: &str, tail: &[&OsStr]| {
+    let python_worker = |job: &Job, mode: &str, tail: &[&OsStr]| {
         let mut args = vec![
             OsStr::new("-E"),
             OsStr::new("-m"),
@@ -345,16 +452,50 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
         args.extend_from_slice(tail);
         job.spawn(&python, root, &args, &[])
     };
-    let prepare = python_worker("prepare", &[source.as_os_str(), models.as_os_str()])?;
+    let job = Job::new()?;
+    let prepare = python_worker(&job, "prepare", &[source.as_os_str(), models.as_os_str()])?;
     if !wait(&prepare, closing, Duration::from_secs(90)) {
         job.terminate();
         return Err(io::Error::other(
             "Model snapshot preparation interrupted or failed",
         ));
     }
-    if closing.load(Ordering::Acquire) {
-        return Ok(());
+    drop(job);
+    for _ in 0..3 {
+        if closing.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if !serve_attempt(
+            root,
+            &cache,
+            &status,
+            &ollama,
+            &models,
+            closing,
+            smoke,
+            &python_worker,
+        )? {
+            return Ok(());
+        }
     }
+    Err(io::Error::other(
+        "Owned Ollama port collided on three startup attempts",
+    ))
+}
+
+// True means an observed foreign listener won the bind handoff. The old
+// job is fully drained before the supervisor may try a different port.
+fn serve_attempt(
+    root: &Path,
+    cache: &Path,
+    status: &Path,
+    ollama: &Path,
+    models: &Path,
+    closing: &AtomicBool,
+    smoke: bool,
+    python_worker: &impl Fn(&Job, &str, &[&OsStr]) -> io::Result<Child>,
+) -> io::Result<bool> {
+    let job = Job::new()?;
     let reservation = (0..8)
         .find_map(|_| {
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -380,22 +521,30 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
         ],
     )?;
     let pid = server.pid.to_string();
-    let port = port.to_string();
+    let port_arg = port.to_string();
     let args = [
         OsStr::new(&pid),
-        OsStr::new(&port),
+        OsStr::new(&port_arg),
         status.as_os_str(),
         OsStr::new(if smoke { "1" } else { "0" }),
     ];
-    let worker = python_worker("serve", &args)?;
+    let worker = python_worker(&job, "serve", &args)?;
     let startup = Instant::now();
     let mut ready = false;
     let mut last_pids = Vec::new();
-    while !closing.load(Ordering::Acquire) && worker.running() && server.running() {
+    let mut collision = false;
+    while !closing.load(Ordering::Acquire) {
         if !ready && fs::read_to_string(&status).is_ok_and(|s| s.contains(r#""state": "ready""#)) {
             ready = true;
         }
-        if !ready && startup.elapsed() > Duration::from_secs(105) {
+        if !ready && foreign_listener(port, server.pid).unwrap_or(false) {
+            collision = true;
+            break;
+        }
+        if !worker.running()
+            || !server.running()
+            || (!ready && startup.elapsed() > Duration::from_secs(105))
+        {
             break;
         }
         if let Ok(pids) = job.pids() {
@@ -414,8 +563,9 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
     }
     let normal = closing.load(Ordering::Acquire);
     worker.stop();
-    let unloaded = server.running()
-        && python_worker("unload", &args)
+    let unloaded = !collision
+        && server.running()
+        && python_worker(&job, "unload", &args)
             .is_ok_and(|child| wait(&child, &AtomicBool::new(false), Duration::from_secs(6)));
     job.terminate();
     let empty = job.pids().is_ok_and(|pids| pids.is_empty());
@@ -423,10 +573,17 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
         cache.join("owned-cleanup.json"),
         format!(r#"{{"unloaded":{unloaded},"job_empty":{empty}}}"#),
     );
+    if collision {
+        if !empty {
+            return Err(io::Error::other("Could not clean up before port retry"));
+        }
+        return Ok(true);
+    }
     if !normal {
         return Err(io::Error::other(
             "Owned service failed during startup or operation",
         ));
     }
-    Ok(())
+    fs::write(status, r#"{"state":"stopped"}"#)?;
+    Ok(false)
 }

@@ -115,3 +115,35 @@ def test_failed_warmup_never_reports_ready(monkeypatch, tmp_path):
         with pytest.raises(httpx.HTTPStatusError):
             owned_worker.worker(client, lambda: "http://127.0.0.1:55001", status, False)
     assert not status.exists()
+
+
+def test_snapshot_rejects_same_store_via_alias(tmp_path):
+    from nova.owned_worker import snapshot
+
+    store = tmp_path / "models"
+    store.mkdir()
+    with pytest.raises(ollama.ModelError, match="must be separate"):
+        snapshot(store, store / ".." / "models")
+    assert list(store.iterdir()) == []
+
+
+def test_unload_retries_busy_runner_without_skipping_other_model():
+    from nova.owned_worker import unload
+
+    remaining = ["gemma2:2b", "all-minilm:latest"]
+    requests = []
+
+    def mock(req):
+        if req.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": name} for name in remaining]})
+        model = json.loads(req.content)["model"]
+        requests.append(model)
+        if len(requests) == 1:
+            return httpx.Response(503)
+        remaining.remove(model)
+        return httpx.Response(200, json={"done": True})
+
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        unload(client, lambda: "http://127.0.0.1:55001")
+    assert requests == ["gemma2:2b", "all-minilm:latest", "gemma2:2b"]
+    assert remaining == []
