@@ -9,6 +9,7 @@ config/config.yaml
 # Virtual environments
 venv/
 .venv/
+.venv-desktop-test/
 env/
 ENV/
 

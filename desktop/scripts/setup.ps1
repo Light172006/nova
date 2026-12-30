@@ -37,7 +37,7 @@ function Get-Fingerprint {
 
 Write-Host "NOVA source: $root"
 $py = Check-Tool 'py.exe'
-$pyVersion = if ($py) { & $py -3.12 --version 2>&1 | Out-String } else { '' }
+$pyVersion = if ($py) { try { & $py -3.12 --version 2>&1 | Out-String } catch { '' } } else { '' }
 Report 'Python 3.12' ($pyVersion.Trim()) ($LASTEXITCODE -eq 0 -and $pyVersion -match '^Python 3\.12\.')
 $node = Check-Tool 'node.exe'
 $nodeVersion = if ($node) { & $node --version 2>&1 | Out-String } else { '' }
@@ -47,8 +47,8 @@ $npm = Check-Tool 'npm.cmd'
 Report 'npm' "$npm" ([bool]$npm)
 $rustc = Check-Tool 'rustc.exe'
 $rustup = Check-Tool 'rustup.exe'
-$rustInfo = if ($rustc) { & $rustc -vV 2>&1 | Out-String } else { '' }
-$toolchain = if ($rustup) { & $rustup show active-toolchain 2>&1 | Out-String } else { '' }
+$rustInfo = if ($rustc) { try { & $rustc -vV 2>&1 | Out-String } catch { '' } } else { '' }
+$toolchain = if ($rustup) { try { & $rustup show active-toolchain 2>&1 | Out-String } catch { '' } } else { '' }
 Report 'Rust stable MSVC' ($toolchain.Trim()) ($toolchain -match '^stable-' -and $rustInfo -match 'host: .*windows-msvc')
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = if (Test-Path -LiteralPath $vswhere) { & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null } else { '' }

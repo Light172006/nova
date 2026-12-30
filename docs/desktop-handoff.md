@@ -1,86 +1,74 @@
-# NOVA desktop foundation handoff
+# NOVA desktop milestones 01–02 engineering handoff
 
-## Scope and status
+## Scope and source
 
-This handoff contains the milestone 01 baseline and the partially implemented milestone 02 shell. **Neither milestone has passed its Windows acceptance gates.** Do not start milestone 03 until those gates and the single-instance decision are resolved. The supplied plan is preserved at [ui-plan.md](ui-plan.md); the more detailed evidence and procedures are in [desktop-baseline.md](desktop-baseline.md), [desktop-shell.md](desktop-shell.md), and [desktop-verification.md](desktop-verification.md).
+Milestones 01 and 02 are implemented in part and **not accepted**. Do not start milestone 03. The foundation is already committed at `59e9665aafe71cccd528e3193f6137d285f8a70d` on `feat/nova-desktop-foundation`; the Windows follow-up is currently uncommitted in a separate detached worktree at that commit. The branch is already checked out in `D:\nova`. Preserve both worktrees and inspect their status before transferring changes. No commit or push is authorized yet.
 
-The source baseline is commit `980082d40d429d29d72bd2c5585de4a2a5009e91` on branch `feat/nova-desktop-foundation`. The handoff changes are uncommitted at preparation time. No installer, worker, dedicated Ollama service, model connection, or animated globe has been implemented. Existing CLI and Python behavior were not intentionally changed.
+Read [the plan](ui-plan.md), [baseline](desktop-baseline.md), [shell procedures](desktop-shell.md), [verification report](desktop-verification.md), and [single-instance design](desktop-single-instance-design.md). The newer Windows follow-ups in those documents supersede historical Linux statements. The latest result is **REQUEST CHANGES**, not milestone acceptance.
 
-## Architecture and files
+## Architecture and changed files
 
-The existing `python -m nova` CLI loads settings, creates a `ChatSession` and `Orchestrator`, and routes local model requests through the existing `ModelManager` and Ollama adapter. The desktop is separate: `desktop/src/main.tsx` and `style.css` render an accessible static placeholder, and Vite produces static assets for the Tauri host. `desktop/src-tauri/src/main.rs` starts the window and registers the single-instance plugin. There are no application IPC commands, Python worker, or inference integration. `tauri.conf.json` specifies local bundled assets, a restrictive CSP and no installer bundle; these are configuration claims pending native runtime verification.
+The existing Python CLI, orchestration, and Ollama adapter are separate from the new desktop. React/TypeScript renders a static Vite shell bundled into a Tauri 2 Windows host using WebView2. The release has no desktop Python worker, inference integration, application IPC commands, installer, or milestone 03 service. The CSP and local assets are configured in `desktop/src-tauri/tauri.conf.json`; they are not proof of a complete network isolation audit.
 
 | Files | Responsibility |
 | --- | --- |
-| `.gitignore` | Exclude local desktop dependencies, Rust build products, generated Tauri files and desktop cache, in addition to existing private files and Python artifacts. |
-| `setup.bat`, `desktop/scripts/setup.ps1` | Windows preflight, explicitly requested preparation, source fingerprint and cached release launch. The previous stamp is invalidated before rebuilding; Windows verification is pending. |
-| `desktop/package.json`, `desktop/package-lock.json`, `desktop/tsconfig.json`, `desktop/vite.config.ts` | Locked React/Vite tooling and TypeScript build configuration. |
-| `desktop/index.html`, `desktop/src/main.tsx`, `desktop/src/style.css` | Static local shell and status text. |
-| `desktop/src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs`, `src/main.rs`, `tauri.conf.json`, `icons/` | Locked Rust/Tauri host, native entry point, window/CSP configuration and local icons. |
-| `docs/ui-plan.md`, `docs/desktop-baseline.md`, `docs/desktop-shell.md`, `docs/desktop-verification.md`, `docs/desktop-handoff.md` | Original supplied plan, baseline, shell operation, acceptance evidence and this handoff. |
+| `setup.bat`, `desktop/scripts/setup.ps1` | Windows prerequisite check, explicit release preparation, cache fingerprint and launcher; invalidates the old stamp before a rebuild. |
+| `desktop/package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `src/` | Locked frontend tooling and static shell. |
+| `desktop/src-tauri/Cargo.toml`, `Cargo.lock`, `build.rs`, `tauri.conf.json`, `icons/`, `src/main.rs` | Locked native host, embedded assets, window and CSP settings. |
+| `desktop/src-tauri/src/instance_windows.rs` | Windows per-user ownership, security checks and same-session focus; non-Windows fallback retains the plugin. |
+| `nova/ollama.py`, `requirements-core.txt` | Local inference adapter and direct certifi dependency; cache the verifying TLS context and reuse a fresh client within a generation to reduce first-token latency. |
+| `tests/windows_desktop_instance.ps1` | Windows single-instance, malformed-object, focus and recovery integration checks. |
+| `tests/conftest.py`, `tests/test_ollama.py`, `tests/test_interruptions.py` | HTTP-client, model verification and interruption/cleanup regression tests. |
+| `.gitignore` | Excludes private config, virtual environments, local results, dependencies and build caches; the npm and Cargo lockfiles remain tracked. |
+| `docs/ui-plan.md`, `desktop-baseline.md`, `desktop-shell.md`, `desktop-verification.md`, `desktop-single-instance-design.md`, `desktop-handoff.md` | Plan, procedures, evidence, security boundary and this handoff. |
 
-No existing regression tests were removed or changed. No new tests were added in these milestones. Build outputs and the temporary local verification environments are deliberately not part of the proposed commit.
+The foundation commit contains the first version of the shell and its lockfiles. The follow-up diff modifies `.gitignore`, `desktop/scripts/setup.ps1`, both Rust dependency files and `desktop/src-tauri/src/main.rs`, three existing milestone reports, the Ollama adapter and core requirements, and three Python test files; it adds the Windows instance source, its design document and native test. This handoff is also updated. `.codex/environments/environment.toml` is untracked environment-specific configuration, excluded from the proposed commit and left untouched.
 
-## Verified and unverified
+## Implemented, verified and unverified
 
-**Verified on Linux:** `npm ci --offline` from the workspace cache and `npm run build` passed; `cargo fmt --check` passed after rustfmt was added to the workspace-local toolchain; the full Python pytest suite passed 391 tests with one optional PySocks warning. A core-only CLI text turn succeeded with a fake local Ollama server. A narrow generated-asset scan found no selected credential assignments or remote script tags. Selected ignore patterns were checked. These results do not establish Windows, WebView2 or GPU behavior.
+- **Implemented and exercised on Windows:** release build and cached launcher; stale-cache and interrupted-preparation rejection; source path with spaces; normal closure and cleanup; native SID-scoped instance ownership, same-session focus and selected crash-recovery/security cases. Rust formatting, locked check and test passed; the Rust test target contains zero unit tests. The native PowerShell suite passed for the release hash in the verification report.
+- **Verified Python regression:** Windows isolated environment, `401 passed`, one optional PySocks warning. The tests include local model rejection, TLS verification, client ownership and interruption cleanup.
+- **Measured, not a complete acceptance pass:** three isolated GPU Gemma 2 2B baseline runs and three empty-shell hardware trials. Three 20-sample paired tests after the client fix met the proposed 10% short-prompt p95 overhead limit; a no-GPU-polling confirmation gave +16.11%, +7.05% and +10.08%. Significant maximum outliers remain. One near-context block was overlapped by a `pip check`. The results use a static shell rather than an integrated worker.
+- **Unverified or incomplete:** actual same-user cross-session behavior, different-user isolation, exhaustive races and early closure, independent security review, compositor-attributed peak GPU use, consistent relative first-token latency, and future integrated-mode budgets. The current platform has only one interactive user session. The last attempt at a larger stage-timed comparison completed only the first headless block (50 short and 30 near-context samples); the test host exited during startup before any shell block. It failed and cannot be used as a paired result. The private server exited; the pre-existing shared Ollama service was still running, with no resident models at the final check.
 
-**Implemented but unverified on Windows:** launcher and preflight, actual cached release launch, release asset isolation, native app build, application window behavior, offline relaunch and cleanup. `cargo check` and `cargo test` did not reach NOVA host code on Linux because GLib development files were missing; no Windows binary or Rust test result exists. The launcher stamp fix has only been inspected, not exercised in Windows PowerShell. The supported Node major-version allowlist in the preflight is static and needs review against current LTS support. No complete secret scan or runtime network audit has been performed.
+## Single-instance design and limits
 
-**Not measured:** the target laptop's installed model inventory and digests, current headless Gemma latency and GPU use, shell CPU/RAM/GPU usage and process cleanup. Prior documented numbers are historical and are not acceptance measurements for this build. Empty-shell measurements cannot establish the later paired inference gate.
+The approved design is **implemented**, not merely proposed. A global mutex keyed by the current user SID marks lifetime ownership; a session-local protected record identifies the owner PID. Explicit protected DACLs allow the user SID and SYSTEM, and ownership/security validation fails closed. In the same session, the duplicate validates SID, session, executable digest and window PID before requesting restore and focus. With a global owner but no local record, it displays a switch-session-or-retry message and does not bypass session isolation. Kernel handles provide crash recovery after all holders release them. Same-user code can deny service or tamper with the record, and is within the stated trust boundary. See [the design](desktop-single-instance-design.md) for full limitations and tested cases. A simulated absent-local-owner test is not evidence of a real second-session test.
 
-## Single-instance decision
+## Continue locally
 
-The locked Tauri plugin's Windows implementation uses a session-local named mutex and signals an existing session window. Its callback attempts to restore and focus the window, but this has not been tested on Windows. It does **not** meet one-instance-per-user across separate Windows sessions; automatic cross-session focus is not established. It also lacks an explicit fail-closed check for a null mutex in the inspected plugin path.
-
-A proposed, unimplemented design uses a machine-wide named mutex keyed by the current token SID, with an appropriately restricted DACL, fail-closed behavior and tests for races, object squatting, abandonment and abnormal exit. Same-session activation needs authenticated signaling. For an existing instance in another session, the proposed alternative is a clear message instructing the user to switch sessions; Windows foreground and session isolation prevent assuming cross-session focus. This changes the observable behavior and requires user review and approval before implementation. See the verification report for caveats.
-
-## Continue on the Windows laptop
-
-Obtain the reviewed branch through an authorized transfer. Until a commit is approved and a remote push is separately authorized, this branch exists only in the Cloud checkout. A binary-capable patch of the proposed staged diff can be transferred without a commit; on a clean checkout at the exact base, from PowerShell, create the branch and apply the patch (replace the patch path):
+The local feature branch and worktree already exist. Review both statuses before moving a patch or changing branches; never overwrite untracked files. The proposed follow-up patch is based on `59e9665aafe71cccd528e3193f6137d285f8a70d` and excludes local configuration and generated files. If transferring it to a clean worktree at that exact commit, review the patch first and substitute its actual path:
 
 ```powershell
-git status --short --branch
+git status --short --untracked-files=all
 git rev-parse HEAD
-git switch -c feat/nova-desktop-foundation
-git apply --check --index C:\path\to\nova-desktop-foundation.patch
-git apply --index C:\path\to\nova-desktop-foundation.patch
-git status --short --branch
-git diff --cached --stat
+git branch -avv
+git apply --check C:\path\to\nova-desktop-follow-up.patch
+git apply C:\path\to\nova-desktop-follow-up.patch
+git diff --check
+git status --short --untracked-files=all
 ```
 
-Do not run this over unrelated staged or working changes. The patch targets the base commit above; review conflicts rather than forcing it onto a different revision. If a reviewed commit later becomes available through an authorized remote, use the normal Git workflow instead. Do not commit or push without the user's authorization.
+Do not apply it on top of existing overlapping changes. Review and resolve conflicts rather than forcing it. A future approved commit and push would be separate actions. The patch does not include ignored raw evidence or the test-only helpers in `desktop/.cache`; preserve those separately if required, after reviewing their contents. Do not copy the private model directory, user configuration, virtual environment, node modules or Rust build output into a commit.
 
-First read `docs/ui-plan.md` and the three milestone reports. On the target laptop, check prerequisites independently and run `setup.bat -Check`; do not silently install prerequisites or pull models. `setup.bat -Prepare` explicitly downloads locked npm and Cargo dependencies as needed and attempts a release build without an installer. The following are commands to run after checking the machine and reviewing the side effects:
+On the target Windows host, inspect the environment and rerun checks as appropriate:
 
 ```powershell
-py -3.12 --version
-node --version
-npm --version
-rustup show active-toolchain
-rustc -vV
-cargo fmt --version
-ollama --version
-ollama list
-nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv
+$PSVersionTable
+Get-CimInstance Win32_OperatingSystem
+Get-CimInstance Win32_Processor
+nvidia-smi
+git status --short --untracked-files=all
+git rev-parse HEAD
 .\setup.bat -Check
 .\setup.bat -Prepare
-Push-Location desktop
-npm ci
-npm run build
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cargo check --manifest-path src-tauri/Cargo.toml --locked
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-Pop-Location
-python -m pytest -q --tb=short
+cargo fmt --manifest-path desktop\src-tauri\Cargo.toml --check
+cargo check --manifest-path desktop\src-tauri\Cargo.toml --locked
+cargo test --manifest-path desktop\src-tauri\Cargo.toml --locked
+.\tests\windows_desktop_instance.ps1 -Exe .\desktop\src-tauri\target\release\nova-desktop.exe
+$env:ANONYMIZED_TELEMETRY = 'false'
+$env:HF_HUB_OFFLINE = '1'
+.\.venv-desktop-test\Scripts\python.exe -m pytest -q --tb=short
 ```
 
-Check Visual C++ tools, Windows SDK and WebView2 independently and compare against the script. Use a disposable path containing spaces and isolated test fixtures for missing prerequisites; never uninstall working system components. Test the complete cache/failure/duplicate-launch matrix, including restoration after interrupted preparation, and inspect process trees for Node, Vite, watchers, Python workers and unrelated Ollama processes. Test no privileged IPC, local-only release assets and outbound network behavior. Follow `docs/desktop-shell.md` for three release-shell trials and counters.
-
-For the missing headless baseline, use the checked-in synthetic performance fixture and an already-installed Gemma 2 2B model. **The harness unloads that model on the shared `127.0.0.1:11434` service for the cold sample**; coordinate first and never terminate an unrelated service. Run only after reviewing this impact:
-
-```powershell
-python -m evaluation --models gemma2:2b --suite performance --runs 20
-```
-
-Repeat as described in the baseline report, preserve raw ignored result files separately, and record machine, model digest, placement, settings and unavailable counters. Record three shell trials and compare against the plan's budgets. Resolve failures and seek review before any milestone 03 work.
+The virtual environment is local and must be created separately with approved test dependencies if absent. `-Prepare` may download locked npm and Cargo dependencies; request approval before installing missing system prerequisites. For performance investigation use the procedures and limitations in the baseline and verification reports. The regular evaluation harness can unload its selected model on the shared Ollama service: **do not run its cold phase against another application's model**. Use a reviewed isolated server and verified private model copy, inspect other services, retain raw data separately, and stop if safe isolation cannot be verified. Investigate the failed larger-run host startup before repeating it. Test real cross-session behavior only if a second session for the same user is available. Update evidence and acceptance decisions without treating simulations or partial runs as passes.

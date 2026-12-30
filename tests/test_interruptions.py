@@ -108,7 +108,8 @@ def test_windows_generation_wait_closes_client_on_interrupt(monkeypatch):
     monkeypatch.setattr(ollama.httpx, "Client", Mock(return_value=client))
     chat = ollama.LocalChat(Settings())
 
-    def wait_for_client(_messages, *, client):
+    def wait_for_client(_messages, *, client, _local_client):
+        assert _local_client is True
         started.set()
         assert closed.wait(timeout=3)
         return "late reply"
@@ -124,6 +125,98 @@ def test_windows_generation_wait_closes_client_on_interrupt(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         chat._generate_windows([])
     client.close.assert_called_once()
+
+
+def test_windows_direct_stream_closes_owned_client_if_model_check_is_interrupted(monkeypatch):
+    from threading import Event
+    from nova import ollama
+
+    started, closed = Event(), Event()
+    client = Mock()
+    client.close.side_effect = closed.set
+
+    def blocked(*_args, **_kwargs):
+        started.set()
+        assert closed.wait(timeout=3)
+        return ollama.httpx.Response(200, json={"details": {"family": "gemma2"}})
+
+    class InterruptedQueue(ollama.Queue):
+        def get(self, **_kwargs):
+            assert started.wait(timeout=3)
+            raise KeyboardInterrupt
+
+    client.post.side_effect = blocked
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(ollama.httpx, "Client", Mock(return_value=client))
+    monkeypatch.setattr(ollama, "Queue", InterruptedQueue)
+    stream = ollama.LocalChat(Settings()).stream_generation([])
+    with pytest.raises(KeyboardInterrupt):
+        next(stream)
+    client.close.assert_called_once_with()
+    client.stream.assert_not_called()
+
+
+def test_owned_stream_closes_client_and_response_on_interrupt(monkeypatch):
+    from contextlib import contextmanager
+    from nova import ollama
+
+    closed = []
+    client = Mock()
+    client.post.return_value = ollama.httpx.Response(200, json={"details": {"family": "gemma2"}})
+
+    class Response:
+        is_success = True
+        def iter_lines(self):
+            yield '{"message":{"content":"partial"}}'
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def stream(*_args, **_kwargs):
+        try:
+            yield Response()
+        finally:
+            closed.append(True)
+
+    client.stream.side_effect = stream
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(ollama.httpx, "Client", Mock(return_value=client))
+    chunks = ollama.LocalChat(Settings()).stream_generation([])
+    assert next(chunks)["message"]["content"] == "partial"
+    with pytest.raises(KeyboardInterrupt):
+        next(chunks)
+    assert closed == [True]
+    client.close.assert_called_once_with()
+
+
+def test_owned_stream_close_releases_response_and_client(monkeypatch):
+    from contextlib import contextmanager
+    from nova import ollama
+
+    closed = []
+    client = Mock()
+    client.post.return_value = ollama.httpx.Response(200, json={"details": {"family": "gemma2"}})
+
+    class Response:
+        is_success = True
+        def iter_lines(self):
+            yield '{"message":{"content":"partial"}}'
+            yield '{"done":true}'
+
+    @contextmanager
+    def stream(*_args, **_kwargs):
+        try:
+            yield Response()
+        finally:
+            closed.append(True)
+
+    client.stream.side_effect = stream
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(ollama.httpx, "Client", Mock(return_value=client))
+    chunks = ollama.LocalChat(Settings()).stream_generation([])
+    assert next(chunks)["message"]["content"] == "partial"
+    chunks.close()
+    assert closed == [True]
+    client.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("command, transcript", [("/listen", ""), ("record", "/confirm")])

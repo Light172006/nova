@@ -1,8 +1,26 @@
 # NOVA desktop milestone 01: baseline and fixtures
 
+## User-provided Windows run
+
+The user supplied `performance-2xhzqmlo/summary.md` and `results.jsonl`; copies are preserved under ignored `evaluation/results/user-provided-performance-2xhzqmlo/`. The recorded run was on Windows 11 build 26300, RTX 4050 Laptop GPU with driver 610.88, Ollama 0.40.8, and source commit `980082d40d429d29d72bd2c5585de4a2a5009e91`. The model was `gemma2:2b`, digest `8ccf136fdd5298f3ffe2d69862750ea7fb56555fa4d5b18c04e3fa4d82ee09d7`, Q4_0, with 8192 context tokens and a 200-token output limit.
+
+One cold short, 20 warm short, and 20 warm near-context samples were measured. Cold first token was 4.950 s; warm short first-token median/p95 was 0.4872/0.5072 s and throughput median 22.99 tokens/s; warm near-context first-token median/p95 was 66.4/71.0 s and throughput median 9.858 tokens/s. Every raw sample reports `cpu_only: true` and `size_vram_bytes: 0`; device-wide GPU readings do not establish GPU inference. This is one complete harness run, not the three cold runs requested by the procedure, and does not establish an RTX inference baseline. Do not interpret GPU deltas as model VRAM.
+
+A test-only isolated benchmark helper at ignored `desktop/.cache/isolated_baseline.py` copied the installed model's manifest and blobs into an isolated model directory, verified the copied digests, rewrote the hard-coded loopback endpoint only in a disposable copy of the evaluation code, and started a private server in a Windows kill-on-close job. The installed model used a wrapper manifest, so the private copy used its verified nested manifest whose digest matches the supplied run. The helper checked that the listener belonged to that server before making requests. The helper is not part of the application and does not establish the milestone 03 service design.
+
+On 2026-12-30, three full isolated runs each measured one cold short, 20 warm short and 20 warm near-context samples using the same Gemma digest and settings. Ollama reported 2,074,429,358 bytes in VRAM in every measured sample, with neither CPU-only nor partial CPU placement. The shared Ollama service had no resident models when inspected and was not sent unload requests. After the private job closed, the private server and its listener were absent and the shared service was still running. Raw JSONL and per-run summaries are under ignored `evaluation/results/isolated-windows-baseline/evaluation/results/`; the derived `evaluation/results/isolated-windows-baseline/summary.json` retains per-trial figures. Device-wide NVIDIA readings include other workloads and do not isolate the model or establish paired desktop overhead.
+
+| Trial | Cold first token s | Cold device VRAM before / peak MiB | Warm short first-token median / p95 s | Warm short median tokens/s | Near-context first-token median / p95 s | Near-context median tokens/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.340 | 2262 / 4751 | 0.522 / 0.530 | 90.56 | 2.133 / 2.236 | 70.10 |
+| 2 | 3.349 | 2255 / 4742 | 0.524 / 0.529 | 92.38 | 2.076 / 2.201 | 65.10 |
+| 3 | 3.338 | 2254 / 4741 | 0.527 / 0.547 | 92.22 | 1.988 / 2.093 | 71.39 |
+
+These GPU runs supersede neither the supplied CPU-only evidence nor the later paired headless-versus-desktop test. They establish a headless baseline for this isolated verification configuration, not the performance of an owned production desktop service.
+
 ## Scope and status
 
-Inspection and Linux checks used commit `980082d40d429d29d72bd2c5585de4a2a5009e91` on `main`, initially clean. This is a source baseline, not a desktop implementation or Windows acceptance. The environment is Linux x86-64, kernel 6.18.64, glibc 2.41, Python 3.12.14; it is not the target laptop. The plan's Windows hardware baseline remains **pending**. No models were downloaded and no global service was changed.
+The remainder of this section records the earlier Linux handoff; its statements about pending Windows measurements are historical and are superseded by the Windows evidence above where applicable. Inspection and Linux checks used commit `980082d40d429d29d72bd2c5585de4a2a5009e91` on `main`, initially clean. That environment was Linux x86-64, kernel 6.18.64, glibc 2.41, Python 3.12.14; it was not the target laptop. No models were downloaded and no global service was changed in that earlier work.
 
 The isolated core environment installed `requirements-core.txt` only; key resolved versions were Pydantic 2.14.4, httpx 0.29.0, PyYAML 6.0.5 and tree-sitter 0.25.2. Requirements use ranges, not a lockfile, so future installations may resolve differently. The separate test environment used the CI web and memory requirements plus pytest; see regression results below.
 

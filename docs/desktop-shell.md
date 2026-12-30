@@ -2,9 +2,9 @@
 
 ## Status
 
-This is an **unverified Windows implementation**, not a completed milestone. The source contains a React/TypeScript/Vite placeholder and a Tauri 2 host. It embeds production Vite assets and exposes no application commands or Python/model integration. The release configuration uses the installed WebView2 runtime and does not produce an installer. No runtime dependency downloads, model pulls or system-service changes are performed by NOVA. The previous Windows headless baseline and all empty-shell Windows measurements are still pending; see [milestone 01](desktop-baseline.md).
+This remains an incomplete milestone, although a Windows release build, headless baseline, shell measurements, and several lifecycle tests have now been performed. The source contains a React/TypeScript/Vite placeholder and a Tauri 2 host. It embeds production Vite assets and exposes no application commands or Python/model integration. The release configuration uses the installed WebView2 runtime and does not produce an installer. See [the verification report](desktop-verification.md) for current evidence and open gates; earlier checks further down this document are historical.
 
-The host uses Tauri's single-instance plugin (locked in `Cargo.lock`), whose Windows implementation uses a named mutex and signals an existing instance to unminimize and focus. Its mutex is scoped to a Windows session, not all sessions belonging to a user. Thus the requested per-user uniqueness across sessions is **not satisfied**; focus cannot be assumed across isolated Windows sessions. Launch races and focus behavior have not been tested on Windows. Do not rely on this shell as a security or process-ownership boundary.
+The Windows host now uses a SID-scoped global ownership mutex and a protected session-local owner record. Same-session duplicates validate the owner process and try to restore and focus its window. A duplicate without a local owner record reports that NOVA may be running in another session or still starting. Native tests cover several same-session races and forced exits, but actual separate sessions for one user have not been tested. See [the instance design](desktop-single-instance-design.md) for the access policy, same-user trust limitation, and remaining checks. The Tauri single-instance plugin remains the non-Windows fallback.
 
 ## Source launch
 

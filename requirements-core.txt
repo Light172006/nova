@@ -2,6 +2,7 @@ pydantic>=2,<3
 python-dotenv>=1
 PyYAML>=6
 httpx>=0.27,<1
+certifi>=2023.7.22
 tzdata
 tree-sitter>=0.25,<0.26
 tree-sitter-c>=0.24,<0.25

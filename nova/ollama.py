@@ -1,12 +1,15 @@
 """Local Ollama API. Do not follow redirects or inherit system HTTP proxies."""
 import json
 import os
+import ssl
 from collections.abc import Callable
 from contextlib import closing, suppress
+from functools import lru_cache
 from queue import Empty, Queue
 from threading import Event, Thread, current_thread, main_thread
 from typing import TypeVar
 
+import certifi
 import httpx
 
 from .contracts import Message
@@ -20,18 +23,39 @@ class ModelError(RuntimeError):
 T = TypeVar("T")
 
 
-def _windows_request(operation: Callable[[httpx.Client], T]) -> T:
-    # A blocked socket read on Windows can defer Ctrl+C. Keep the console
-    # thread on an interruptible wait and close the dedicated connection.
-    client = httpx.Client(
+@lru_cache(maxsize=1)
+def _local_tls_context() -> ssl.SSLContext:
+    """Reuse HTTPX's verifying CA context for the fixed local-only client.
+
+    HTTPX otherwise reloads the CA bundle for every new client, even for the
+    plain HTTP loopback endpoint. Connections and interrupt cleanup still use
+    their original per-request clients; only the immutable TLS configuration
+    is reused. This matches HTTPX's default with trust_env=False.
+    """
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def _new_local_client() -> httpx.Client:
+    return httpx.Client(
         trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+        verify=_local_tls_context(),
     )
+
+
+def _close_local_client(client: httpx.Client) -> None:
+    with suppress(OSError, httpx.HTTPError):
+        client.close()
+
+
+def _interruptible(operation: Callable[[], T]) -> T:
+    # A blocked socket read on Windows can defer Ctrl+C. The caller owns and
+    # closes the request client when this interruptible wait ends.
     results: Queue[T | Exception] = Queue()
     stopped = Event()
 
     def request():
         try:
-            result = operation(client)
+            result = operation()
             results.put(result)
         except Exception as exc:
             results.put(exc)
@@ -39,31 +63,39 @@ def _windows_request(operation: Callable[[httpx.Client], T]) -> T:
             stopped.set()
 
     Thread(target=request, daemon=True).start()
-    try:
-        while True:
-            try:
-                result = results.get(timeout=0.05)
-            except Empty:
-                if stopped.is_set() and results.empty():
-                    raise ModelError("Ollama request ended without a result.")
-                continue
-            if isinstance(result, Exception):
-                raise result
-            return result
-    finally:
-        with suppress(OSError, httpx.HTTPError):
-            client.close()
+    while True:
+        try:
+            result = results.get(timeout=0.05)
+        except Empty:
+            if stopped.is_set() and results.empty():
+                raise ModelError("Ollama request ended without a result.")
+            continue
+        if isinstance(result, Exception):
+            raise result
+        return result
 
-def _post(path: str, model: str, **payload) -> dict:
+
+def _windows_request(operation: Callable[[httpx.Client], T]) -> T:
+    client = _new_local_client()
+    try:
+        return _interruptible(lambda: operation(client))
+    finally:
+        _close_local_client(client)
+
+
+def _post(path: str, model: str, *, _client: httpx.Client | None = None, **payload) -> dict:
     url = f"http://127.0.0.1:11434/api/{path}"
     body = {"model": model, **payload}
     try:
-        if os.name == "nt" and current_thread() is main_thread():
+        if _client is not None:
+            response = _client.post(url, json=body, follow_redirects=False)
+        elif os.name == "nt" and current_thread() is main_thread():
             response = _windows_request(lambda client: client.post(url, json=body))
         else:
             response = httpx.post(
                 url, json=body,
                 trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+                verify=_local_tls_context(),
             )
     except httpx.TimeoutException as exc:
         raise ModelError("Ollama timed out. Try a smaller model or a shorter session.") from exc
@@ -82,9 +114,9 @@ def _post(path: str, model: str, **payload) -> dict:
     return data
 
 
-def _check_local(model: str) -> dict:
+def _check_local(model: str, *, client: httpx.Client | None = None) -> dict:
     # Ollama can serve hosted models through the same loopback API.
-    info = _post("show", model)
+    info = _post("show", model, _client=client)
     if info.get("remote_host") or info.get("remote_model"):
         raise ModelError("Select a locally installed Ollama model. Hosted models are disabled.")
     if not info.get("details"):
@@ -106,9 +138,10 @@ def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
         stream = httpx.stream(
             "POST", "http://127.0.0.1:11434/api/chat", **options,
             trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
+            verify=_local_tls_context(),
         )
     else:
-        stream = client.stream("POST", "http://127.0.0.1:11434/api/chat", **options)
+        stream = client.stream("POST", "http://127.0.0.1:11434/api/chat", **options, follow_redirects=False)
     try:
         with stream as response:
             if not response.is_success:
@@ -212,16 +245,40 @@ class LocalChat:
         return parsed["replacement"]
 
     def stream_generation(self, messages: list[Message], *, client: httpx.Client | None = None):
+        if client is not None:
+            # A supplied client is caller-controlled, so keep the model check
+            # on the separately constructed local-only client.
+            model = self.settings.local_model
+            think = thinking_options(_check_local(model))
+            return _chat_chunks(model, client=client, messages=messages, **think,
+                                options=self._generation_options())
+        return self._stream_with_local_client(messages, client=None)
+
+    def _generation_options(self):
+        return {
+            "num_ctx": self.settings.context_tokens,
+            "num_predict": self.settings.max_new_tokens,
+            "temperature": 0.8, "top_p": 0.9,
+        }
+
+    def _stream_with_local_client(self, messages: list[Message], *, client: httpx.Client | None):
         model = self.settings.local_model
-        think = thinking_options(_check_local(model))
-        return _chat_chunks(
-            model, client=client, messages=messages, **think,
-            options={
-                "num_ctx": self.settings.context_tokens,
-                "num_predict": self.settings.max_new_tokens,
-                "temperature": 0.8, "top_p": 0.9,
-            },
-        )
+        options = self._generation_options()
+
+        def chunks():
+            owned = client is None
+            local_client = _new_local_client() if owned else client
+            try:
+                check = lambda: _check_local(model, client=local_client)
+                info = _interruptible(check) if os.name == "nt" and current_thread() is main_thread() else check()
+                with closing(_chat_chunks(model, client=local_client, messages=messages,
+                                          **thinking_options(info), options=options)) as source:
+                    yield from source
+            finally:
+                if owned:
+                    _close_local_client(local_client)
+
+        return chunks()
 
     def generate(self, messages: list[Message]) -> str:
         if os.name == "nt":
@@ -229,11 +286,14 @@ class LocalChat:
         return self._collect_reply(messages)
 
     def _generate_windows(self, messages: list[Message]) -> str:
-        return _windows_request(lambda client: self._collect_reply(messages, client=client))
+        return _windows_request(lambda client: self._collect_reply(messages, client=client, _local_client=True))
 
-    def _collect_reply(self, messages: list[Message], *, client: httpx.Client | None = None) -> str:
+    def _collect_reply(self, messages: list[Message], *, client: httpx.Client | None = None,
+                       _local_client: bool = False) -> str:
         parts = []
-        with closing(self.stream_generation(messages, client=client)) as chunks:
+        stream = (self._stream_with_local_client(messages, client=client) if _local_client
+                  else self.stream_generation(messages, client=client))
+        with closing(stream) as chunks:
             for chunk in chunks:
                 if chunk.get("done") is True:
                     self.last_prompt_tokens = chunk.get("prompt_eval_count")

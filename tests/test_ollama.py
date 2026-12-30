@@ -1,5 +1,7 @@
 from contextlib import contextmanager
+import ssl
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -37,6 +39,118 @@ def mock_ollama(monkeypatch, *responses):
 
 
 LOCAL = httpx.Response(200, json={"details": {"family": "gemma2"}})
+
+
+def test_local_tls_context_is_cached_and_preserves_verification(monkeypatch):
+    # trust_env=False must continue to ignore a user-supplied CA override.
+    monkeypatch.setenv("SSL_CERT_FILE", "missing-test-ca.pem")
+    create = Mock(wraps=ssl.create_default_context)
+    monkeypatch.setattr(ollama.ssl, "create_default_context", create)
+    ollama._local_tls_context.cache_clear()
+    try:
+        first = ollama._local_tls_context()
+        assert ollama._local_tls_context() is first
+        assert first.verify_mode == ssl.CERT_REQUIRED
+        assert first.check_hostname is True
+        assert first.cert_store_stats()["x509_ca"] > 0
+        create.assert_called_once_with(cafile=ollama.certifi.where())
+    finally:
+        ollama._local_tls_context.cache_clear()
+
+
+def test_local_requests_keep_verification_and_validate_every_generation(monkeypatch):
+    calls = []
+    context = ollama._local_tls_context()
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        return LOCAL
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        calls.append((url, kwargs))
+        yield httpx.Response(200, text='{"message":{"content":"OK"}}\n{"done":true}\n')
+
+    monkeypatch.setattr(ollama, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "stream", stream)
+    chat = ollama.LocalChat(Settings())
+    assert chat.generate([]) == "OK"
+    assert chat.generate([]) == "OK"
+    assert [url.rsplit("/", 1)[-1] for url, _ in calls] == ["show", "chat", "show", "chat"]
+    assert all(options["verify"] is context for _, options in calls)
+    assert all(options["trust_env"] is False and options["follow_redirects"] is False for _, options in calls)
+
+
+def test_windows_request_keeps_its_own_verified_client_and_closes_it(monkeypatch):
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(httpx, "Client", factory)
+    assert ollama._windows_request(lambda current: current is client) is True
+    options = factory.call_args.kwargs
+    assert options["verify"] is ollama._local_tls_context()
+    assert options["trust_env"] is False and options["follow_redirects"] is False
+    client.close.assert_called_once_with()
+
+
+def test_each_generation_reuses_one_fresh_client_and_closes_it(monkeypatch):
+    @contextmanager
+    def reply(*_args, **_kwargs):
+        yield httpx.Response(200, text='{"message":{"content":"OK"}}\n{"done":true}\n')
+
+    clients = [Mock(), Mock()]
+    for client in clients:
+        client.post.return_value = LOCAL
+        client.stream.side_effect = reply
+    factory = Mock(side_effect=clients)
+    monkeypatch.setattr(httpx, "Client", factory)
+    chat = ollama.LocalChat(Settings())
+    assert chat.generate([]) == "OK"
+    assert chat.generate([]) == "OK"
+    assert factory.call_count == 2
+    for client in clients:
+        client.post.assert_called_once()
+        assert client.post.call_args.args[0].endswith("/api/show")
+        assert client.post.call_args.kwargs["follow_redirects"] is False
+        client.stream.assert_called_once()
+        assert client.stream.call_args.kwargs["follow_redirects"] is False
+        client.close.assert_called_once_with()
+
+
+def test_unstarted_stream_does_not_open_a_client(monkeypatch):
+    factory = Mock()
+    monkeypatch.setattr(httpx, "Client", factory)
+    chunks = ollama.LocalChat(Settings()).stream_generation([])
+    factory.assert_not_called()
+    chunks.close()
+    factory.assert_not_called()
+
+
+def test_remote_model_is_rejected_before_stream_on_reused_client(monkeypatch):
+    client = Mock()
+    client.post.return_value = httpx.Response(200, json={"remote_host": "https://example.com"})
+    monkeypatch.setattr(httpx, "Client", Mock(return_value=client))
+    with pytest.raises(ollama.ModelError, match="Hosted models"):
+        ollama.LocalChat(Settings()).generate([])
+    client.stream.assert_not_called()
+    client.close.assert_called_once_with()
+
+
+def test_borrowed_client_does_not_replace_the_safe_model_check(monkeypatch):
+    @contextmanager
+    def reply(*_args, **_kwargs):
+        yield httpx.Response(200, text='{"message":{"content":"OK"}}\n{"done":true}\n')
+
+    borrowed = Mock()
+    borrowed.stream.side_effect = reply
+    check = Mock(return_value={"details": {"family": "gemma2"}})
+    monkeypatch.setattr(ollama, "_check_local", check)
+    with ollama.closing(ollama.LocalChat(Settings()).stream_generation([], client=borrowed)) as chunks:
+        assert list(chunks)[0]["message"]["content"] == "OK"
+    check.assert_called_once_with("gemma2:2b")
+    borrowed.post.assert_not_called()
+    borrowed.close.assert_not_called()
+    assert borrowed.stream.call_args.kwargs["follow_redirects"] is False
 
 
 def test_upgrade_existing_config(tmp_path):
