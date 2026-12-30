@@ -86,6 +86,26 @@ function Close-Window($process, [IntPtr]$window) {
 function Start-Nova { Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru }
 if (Get-Process nova-desktop -ErrorAction SilentlyContinue) { throw 'Close existing NOVA instances before running this test.' }
 
+$script:focusDenied = 0
+function Test-Activation($second, $window, $label) {
+    if (-not $second.WaitForExit(12000)) {
+        $second.Refresh()
+        if (!$second.MainWindowHandle) { throw 'Duplicate hung without a window' }
+        $message = Window-Text $second.MainWindowHandle
+        Close-Window $second $second.MainWindowHandle
+        if ($message -notmatch 'did not allow it to receive focus' -or $second.ExitCode -eq 0) {
+            throw "Unexpected duplicate response: $message"
+        }
+        $script:focusDenied++
+        Write-Output "FAIL $label focus denied, iconic=$([NovaInstanceTest]::IsIconic($window))"
+        return
+    }
+    if ($second.ExitCode -ne 0 -or [NovaInstanceTest]::IsIconic($window) -or [NovaInstanceTest]::GetForegroundWindow() -ne $window) {
+        throw "$label did not restore and focus primary"
+    }
+    Write-Output "PASS $label restore and focus"
+}
+
 # Same-session restore and focus.
 $primary = Start-Nova
 try {
@@ -94,10 +114,7 @@ try {
     Start-Sleep -Milliseconds 500
     if (-not [NovaInstanceTest]::IsIconic($window)) { throw 'Primary did not minimize' }
     $second = Start-Nova
-    if (-not $second.WaitForExit(15000)) { throw 'Duplicate did not exit' }
-    if ($second.ExitCode -ne 0) { throw "Duplicate returned $($second.ExitCode)" }
-    if ([NovaInstanceTest]::IsIconic($window) -or [NovaInstanceTest]::GetForegroundWindow() -ne $window) { throw 'Duplicate did not restore and focus primary' }
-    Write-Output 'PASS same-session restore and focus'
+    Test-Activation $second $window 'same-session'
 } finally {
     if (-not $primary.HasExited -and $window) { Close-Window $primary $window }
 }
@@ -112,9 +129,7 @@ try {
     $window = Wait-Window $primary
     [void][NovaInstanceTest]::ShowWindow($window, 6)
     $second = Start-Process -FilePath $copy -WorkingDirectory $copyDirectory -PassThru
-    if (-not $second.WaitForExit(15000) -or $second.ExitCode -ne 0) { throw 'Duplicate from copied path failed' }
-    if ([NovaInstanceTest]::IsIconic($window) -or [NovaInstanceTest]::GetForegroundWindow() -ne $window) { throw 'Copied-path duplicate did not focus primary' }
-    Write-Output 'PASS identical executable from path with spaces focuses primary'
+    Test-Activation $second $window 'identical copy in path with spaces'
 } finally {
     if ($second -and -not $second.HasExited) {
         $second.Refresh()
@@ -282,6 +297,26 @@ try {
     Write-Output 'PASS protected owner record pointing at another executable is rejected'
 } finally { [void][NovaInstanceTest]::CloseHandle($mapping); [void][NovaInstanceTest]::CloseHandle($marker) }
 
+# A retained process handle makes the stale PID test independent of PID recycling.
+$stale = Start-Nova
+$staleWindow = Wait-Window $stale
+$heldHandle = $stale.Handle
+Close-Window $stale $staleWindow
+$marker = [NovaInstanceTest]::CreateValidGlobal($sid)
+try {
+    $mapping = [NovaInstanceTest]::CreateValidLocal($sid, $stale.Id)
+    try {
+        $rejected = Start-Nova
+        $dialog = Wait-Window $rejected
+        $message = Window-Text $dialog
+        Close-Window $rejected $dialog
+        if ($rejected.ExitCode -eq 0 -or $message -notmatch 'owner|exited') {
+            throw "Unexpected stale PID response: $message"
+        }
+        Write-Output 'PASS stale owner PID is rejected'
+    } finally { [void][NovaInstanceTest]::CloseHandle($mapping) }
+} finally { [void][NovaInstanceTest]::CloseHandle($marker); $stale.Dispose() }
+
 # Removing the squatter must allow a new primary.
 $recovered = Start-Nova
 try {
@@ -290,3 +325,5 @@ try {
 } finally {
     if (-not $recovered.HasExited -and $window) { Close-Window $recovered $window }
 }
+
+if ($script:focusDenied) { throw "Focus denied in $script:focusDenied case(s)" }

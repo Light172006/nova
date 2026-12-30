@@ -1,5 +1,7 @@
 # Milestones 01 and 02: verification report
 
+**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+
 ## Short-prompt latency follow-up
 
 This follow-up supersedes the earlier statement that the cause was unknown. On this Windows host, staged diagnostic measurements put the median local model check at approximately 242–256 ms and the subsequent time to first streamed content at approximately 261–284 ms. Each operation constructed an HTTPX client and repeatedly loaded the TLS certificate bundle. In a separate 30-sample alternating microbenchmark, default client construction took 212.24 ms median and 220.49 ms p95; construction using a cached equivalent TLS context took 0.45 ms median and 0.93 ms p95. The cached context requires certificate validation, checks hostnames, and loaded 113 CA certificates. Raw measurements are in ignored `evaluation/results/isolated-windows-baseline/tls-context-micro.json` and `latency-stage-diagnostic.jsonl`. This identifies substantial avoidable client-side latency, but does not establish the cause of every remaining shell/headless difference or outlier.

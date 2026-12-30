@@ -1,5 +1,7 @@
 # Milestone 02: empty desktop shell
 
+**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+
 ## Status
 
 This remains an incomplete milestone, although a Windows release build, headless baseline, shell measurements, and several lifecycle tests have now been performed. The source contains a React/TypeScript/Vite placeholder and a Tauri 2 host. It embeds production Vite assets and exposes no application commands or Python/model integration. The release configuration uses the installed WebView2 runtime and does not produce an installer. See [the verification report](desktop-verification.md) for current evidence and open gates; earlier checks further down this document are historical.
@@ -8,9 +10,9 @@ The Windows host now uses a SID-scoped global ownership mutex and a protected se
 
 ## Source launch
 
-From any working directory, call the repository's `setup.bat`. The script derives its paths from its own location. `setup.bat -Check` reports Python 3.12, supported Node LTS lines, npm, Rust stable MSVC, Visual C++ tools, Windows SDK, WebView2 and Ollama. If Ollama is present, `ollama list` queries an already-running service; failure is reported, and no model or service is started. Preflight uses tool output and installed registry/SDK files; success is not proof that compilation will succeed. In particular, Node LTS detection is currently a maintained allowlist of majors 22, 24 and 26, not a live release schedule. It must be reviewed as support dates change.
+From any working directory, call the repository's `setup.bat`. The script derives its paths from its own location. `setup.bat -Check` reports Python 3.12, supported Node LTS lines, npm, Rust stable MSVC, Visual C++ tools, Windows SDK, WebView2 and Ollama. If Ollama is present, preflight queries the fixed loopback inventory without proxies or redirects. An unavailable service is reported separately. Preflight uses tool output and installed registry/SDK files; success is not proof that compilation will succeed. In particular, Node LTS detection is currently a maintained allowlist of majors 22, 24 and 26, not a live release schedule. It must be reviewed as support dates change.
 
-On a prepared machine, `setup.bat` starts only a previously built executable when the source fingerprint matches. It does not start Node or Vite. Build prerequisites missing on an otherwise valid cache are reported; WebView2 remains required at launch. If there is no valid cache, normal launch stops without installing or rebuilding. After reviewing prerequisites and network use, explicitly run:
+On a prepared machine, `setup.bat` starts only a previously built executable when the source fingerprint matches. It does not start Node or Vite. Only explicit check and preparation probe build tools. WebView2 and both lockfiles remain required. The revised fingerprint format requires one fresh preparation for older caches. If there is no valid cache, normal launch stops without installing or rebuilding. After reviewing prerequisites and network use, explicitly run:
 
 ```bat
 setup.bat -Prepare

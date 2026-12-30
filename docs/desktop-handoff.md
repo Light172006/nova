@@ -1,8 +1,10 @@
 # NOVA desktop milestones 01–02 engineering handoff
 
+**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+
 ## Scope and source
 
-Milestones 01 and 02 are implemented in part and **not accepted**. Do not start milestone 03. The foundation is already committed at `59e9665aafe71cccd528e3193f6137d285f8a70d` on `feat/nova-desktop-foundation`; the Windows follow-up is currently uncommitted in a separate detached worktree at that commit. The branch is already checked out in `D:\nova`. Preserve both worktrees and inspect their status before transferring changes. No commit or push is authorized yet.
+The original foundation and 17-file follow-up were committed and pushed through `f8e6dac`. This closure review is uncommitted in a detached worktree based on that revision. Preserve both worktrees. Do not apply the old follow-up patch to this revision. Do not start milestone 03 without the user's decision.
 
 Read [the plan](ui-plan.md), [baseline](desktop-baseline.md), [shell procedures](desktop-shell.md), [verification report](desktop-verification.md), and [single-instance design](desktop-single-instance-design.md). The newer Windows follow-ups in those documents supersede historical Linux statements. The latest result is **REQUEST CHANGES**, not milestone acceptance.
 
@@ -22,14 +24,11 @@ The existing Python CLI, orchestration, and Ollama adapter are separate from the
 | `.gitignore` | Excludes private config, virtual environments, local results, dependencies and build caches; the npm and Cargo lockfiles remain tracked. |
 | `docs/ui-plan.md`, `desktop-baseline.md`, `desktop-shell.md`, `desktop-verification.md`, `desktop-single-instance-design.md`, `desktop-handoff.md` | Plan, procedures, evidence, security boundary and this handoff. |
 
-The foundation commit contains the first version of the shell and its lockfiles. The follow-up diff modifies `.gitignore`, `desktop/scripts/setup.ps1`, both Rust dependency files and `desktop/src-tauri/src/main.rs`, three existing milestone reports, the Ollama adapter and core requirements, and three Python test files; it adds the Windows instance source, its design document and native test. This handoff is also updated. `.codex/environments/environment.toml` is untracked environment-specific configuration, excluded from the proposed commit and left untouched.
+See the closure review for the new launcher, Windows activation, test and documentation changes. Local environment files and raw evidence are excluded from Git.
 
-## Implemented, verified and unverified
+## Verification
 
-- **Implemented and exercised on Windows:** release build and cached launcher; stale-cache and interrupted-preparation rejection; source path with spaces; normal closure and cleanup; native SID-scoped instance ownership, same-session focus and selected crash-recovery/security cases. Rust formatting, locked check and test passed; the Rust test target contains zero unit tests. The native PowerShell suite passed for the release hash in the verification report.
-- **Verified Python regression:** Windows isolated environment, `401 passed`, one optional PySocks warning. The tests include local model rejection, TLS verification, client ownership and interruption cleanup.
-- **Measured, not a complete acceptance pass:** three isolated GPU Gemma 2 2B baseline runs and three empty-shell hardware trials. Three 20-sample paired tests after the client fix met the proposed 10% short-prompt p95 overhead limit; a no-GPU-polling confirmation gave +16.11%, +7.05% and +10.08%. Significant maximum outliers remain. One near-context block was overlapped by a `pip check`. The results use a static shell rather than an integrated worker.
-- **Unverified or incomplete:** actual same-user cross-session behavior, different-user isolation, exhaustive races and early closure, independent security review, compositor-attributed peak GPU use, consistent relative first-token latency, and future integrated-mode budgets. The current platform has only one interactive user session. The last attempt at a larger stage-timed comparison completed only the first headless block (50 short and 30 near-context samples); the test host exited during startup before any shell block. It failed and cannot be used as a paired result. The private server exited; the pre-existing shared Ollama service was still running, with no resident models at the final check.
+The [current matrix](desktop-closure.md) distinguishes verified behavior from outstanding decisions. The interrupted benchmark is historical. The subsequent 200-sample warm comparison completed.
 
 ## Single-instance design and limits
 
@@ -37,19 +36,7 @@ The approved design is **implemented**, not merely proposed. A global mutex keye
 
 ## Continue locally
 
-The local feature branch and worktree already exist. Review both statuses before moving a patch or changing branches; never overwrite untracked files. The proposed follow-up patch is based on `59e9665aafe71cccd528e3193f6137d285f8a70d` and excludes local configuration and generated files. If transferring it to a clean worktree at that exact commit, review the patch first and substitute its actual path:
-
-```powershell
-git status --short --untracked-files=all
-git rev-parse HEAD
-git branch -avv
-git apply --check C:\path\to\nova-desktop-follow-up.patch
-git apply C:\path\to\nova-desktop-follow-up.patch
-git diff --check
-git status --short --untracked-files=all
-```
-
-Do not apply it on top of existing overlapping changes. Review and resolve conflicts rather than forcing it. A future approved commit and push would be separate actions. The patch does not include ignored raw evidence or the test-only helpers in `desktop/.cache`; preserve those separately if required, after reviewing their contents. Do not copy the private model directory, user configuration, virtual environment, node modules or Rust build output into a commit.
+Check `git worktree list`, `git status --short --untracked-files=all` and `git rev-parse HEAD` before transferring files. Preserve ignored benchmark evidence separately.
 
 On the target Windows host, inspect the environment and rerun checks as appropriate:
 
@@ -71,4 +58,4 @@ $env:HF_HUB_OFFLINE = '1'
 .\.venv-desktop-test\Scripts\python.exe -m pytest -q --tb=short
 ```
 
-The virtual environment is local and must be created separately with approved test dependencies if absent. `-Prepare` may download locked npm and Cargo dependencies; request approval before installing missing system prerequisites. For performance investigation use the procedures and limitations in the baseline and verification reports. The regular evaluation harness can unload its selected model on the shared Ollama service: **do not run its cold phase against another application's model**. Use a reviewed isolated server and verified private model copy, inspect other services, retain raw data separately, and stop if safe isolation cannot be verified. Investigate the failed larger-run host startup before repeating it. Test real cross-session behavior only if a second session for the same user is available. Update evidence and acceptance decisions without treating simulations or partial runs as passes.
+The virtual environment is local and must be created separately with approved test dependencies if absent. `-Prepare` may download locked npm and Cargo dependencies; request approval before installing missing system prerequisites. For performance investigation use the procedures and limitations in the baseline and verification reports. The regular evaluation harness can unload its selected model on the shared Ollama service: **do not run its cold phase against another application's model**. Use a reviewed isolated server and verified private model copy, inspect other services, retain raw data separately, and stop if safe isolation cannot be verified. The subsequent campaign completed. Retain the previous unexplained startup exit in the record. Test real cross-session behavior only if a second session for the same user is available. Update evidence and acceptance decisions without treating simulations or partial runs as passes.

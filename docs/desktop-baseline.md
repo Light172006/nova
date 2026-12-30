@@ -1,5 +1,7 @@
 # NOVA desktop milestone 01: baseline and fixtures
 
+**Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Disconnected launch and real cross-session behavior remain open.
+
 ## User-provided Windows run
 
 The user supplied `performance-2xhzqmlo/summary.md` and `results.jsonl`; copies are preserved under ignored `evaluation/results/user-provided-performance-2xhzqmlo/`. The recorded run was on Windows 11 build 26300, RTX 4050 Laptop GPU with driver 610.88, Ollama 0.40.8, and source commit `980082d40d429d29d72bd2c5585de4a2a5009e91`. The model was `gemma2:2b`, digest `8ccf136fdd5298f3ffe2d69862750ea7fb56555fa4d5b18c04e3fa4d82ee09d7`, Q4_0, with 8192 context tokens and a 200-token output limit.

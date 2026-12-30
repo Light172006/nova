@@ -18,7 +18,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, GetLastError, LocalFree, SetLastError, ERROR_ALREADY_EXISTS,
-        ERROR_FILE_NOT_FOUND, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, STILL_ACTIVE,
+        ERROR_FILE_NOT_FOUND, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, WAIT_TIMEOUT,
     },
     Security::{
         Authorization::{
@@ -36,13 +36,14 @@ use windows_sys::Win32::{
         },
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            CreateMutexW, GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcess,
-            OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+            QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE,
         },
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        SetForegroundWindow, ShowWindow, SW_RESTORE,
+        SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
     },
 };
 
@@ -72,8 +73,9 @@ impl Drop for LocalAllocation {
 
 /// Keep both objects alive until the host exits.
 pub struct Guard {
-    _global: OwnedHandle,
+    // Drop the session record before allowing a new primary.
     _local: OwnedHandle,
+    _global: OwnedHandle,
 }
 pub enum Outcome {
     Primary(Guard),
@@ -326,15 +328,19 @@ unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
     if ProcessIdToSessionId(GetCurrentProcessId(), &mut session) == 0 {
         return Err(error("Cannot determine Windows session"));
     }
-    let mut owner_session = 0;
-    if pid == 0 || ProcessIdToSessionId(pid, &mut owner_session) == 0 || owner_session != session {
-        return Err("The session owner could not be verified".into());
-    }
-    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    let process = OpenProcess(
+        PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        0,
+        pid,
+    );
     if process.is_null() {
         return Err(error("Cannot inspect session owner"));
     }
     let process = OwnedHandle(process);
+    let mut owner_session = 0;
+    if pid == 0 || ProcessIdToSessionId(pid, &mut owner_session) == 0 || owner_session != session {
+        return Err("The session owner could not be verified".into());
+    }
     if process_sid(process.0).as_deref() != Ok(sid) {
         return Err("The session owner has an unexpected identity".into());
     }
@@ -354,8 +360,7 @@ unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
         );
     }
     for _ in 0..100 {
-        let mut exit_code = 0;
-        if GetExitCodeProcess(process.0, &mut exit_code) == 0 || exit_code != STILL_ACTIVE as u32 {
+        if WaitForSingleObject(process.0, 0) != WAIT_TIMEOUT {
             return Err("The existing NOVA instance exited. Please retry.".into());
         }
         let mut search = Search {
@@ -371,22 +376,40 @@ unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
         if let Some(&hwnd) = search.matches.first() {
             let mut window_pid = 0;
             GetWindowThreadProcessId(hwnd, &mut window_pid);
-            if window_pid != pid
-                || GetExitCodeProcess(process.0, &mut exit_code) == 0
-                || exit_code != STILL_ACTIVE as u32
-            {
+            if window_pid != pid || WaitForSingleObject(process.0, 0) != WAIT_TIMEOUT {
                 return Err(
                     "The existing NOVA window changed during activation. Please retry.".into(),
                 );
             }
-            ShowWindow(hwnd, SW_RESTORE);
-            if SetForegroundWindow(hwnd) == 0
-                || IsIconic(hwnd) != 0
-                || GetForegroundWindow() != hwnd
-            {
-                return Err("NOVA is running in this session, but Windows did not allow it to receive focus. Select its window manually.".into());
+            if IsIconic(hwnd) != 0 {
+                ShowWindowAsync(hwnd, SW_RESTORE);
+                for _ in 0..50 {
+                    if IsIconic(hwnd) == 0 {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
             }
-            return Ok(());
+            GetWindowThreadProcessId(hwnd, &mut window_pid);
+            if window_pid != pid || WaitForSingleObject(process.0, 0) != WAIT_TIMEOUT {
+                return Err(
+                    "The existing NOVA window changed during restore. Please retry.".into(),
+                );
+            }
+            // Foreground changes across input queues can complete asynchronously.
+            SetForegroundWindow(hwnd);
+            for _ in 0..25 {
+                if IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd {
+                    let mut current_pid = 0;
+                    GetWindowThreadProcessId(hwnd, &mut current_pid);
+                    if current_pid == pid && WaitForSingleObject(process.0, 0) == WAIT_TIMEOUT {
+                        return Ok(());
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            return Err("NOVA is running in this session, but Windows did not allow it to receive focus. Select its window manually.".into());
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -418,5 +441,46 @@ pub fn acquire() -> Result<Outcome, String> {
             thread::sleep(Duration::from_millis(100));
         }
         Err("NOVA is already running in another Windows session, or is still starting. Switch to that session or retry.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_an_incorrect_access_mask_even_for_the_same_owner() {
+        unsafe {
+            let sid = process_sid(GetCurrentProcess()).unwrap();
+            let sd = descriptor(&sid, "0x001f0001").unwrap();
+            let wrong = descriptor(&sid, "0x000f001f").unwrap();
+            let name = format!("Local\\NOVA.Test.Marker.{}", GetCurrentProcessId());
+            let (marker, exists) = create_marker(&name, sd.0.cast(), &sid).unwrap();
+            assert!(!exists);
+            assert!(verify_object(marker.0, wrong.0.cast(), &sid).is_err());
+            assert!(verify_object(marker.0, sd.0.cast(), "S-1-0-0").is_err());
+            let (duplicate, exists) = create_marker(&name, sd.0.cast(), &sid).unwrap();
+            assert!(exists);
+            drop(marker);
+            assert!(create_marker(&name, sd.0.cast(), &sid).unwrap().1);
+            drop(duplicate);
+            assert!(!create_marker(&name, sd.0.cast(), &sid).unwrap().1);
+        }
+    }
+
+    #[test]
+    fn owner_record_is_exclusive_and_lives_until_last_reader_closes() {
+        unsafe {
+            let sid = process_sid(GetCurrentProcess()).unwrap();
+            let sd = descriptor(&sid, "0x000f001f").unwrap();
+            let name = format!("Local\\NOVA.Test.Owner.{}", GetCurrentProcessId());
+            let owner = create_local(&name, sd.0.cast(), &sid).unwrap();
+            let (reader, pid) = open_local(&name, sd.0.cast(), &sid).unwrap().unwrap();
+            assert_eq!(pid, GetCurrentProcessId());
+            drop(owner);
+            assert!(create_local(&name, sd.0.cast(), &sid).is_err());
+            drop(reader);
+            assert!(open_local(&name, sd.0.cast(), &sid).unwrap().is_none());
+        }
     }
 }
