@@ -11,7 +11,7 @@ function App() {
         <p className="eyebrow">Desktop preview</p>
         <h1 id="title">NOVA is starting</h1>
         <p className="description">The desktop shell is ready. Assistant features are not connected yet.</p>
-        <p role="status" className="status">Local window · No model running</p>
+        <p role="status" className="status">Local window · Chat controls unavailable</p>
       </section>
     </main>
   );

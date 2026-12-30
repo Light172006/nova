@@ -11,18 +11,17 @@ from time import perf_counter
 
 import httpx
 
-from nova.ollama import LocalChat, ModelError, _post
+from nova.ollama import LocalChat, ModelError, _post, endpoint_url
 
 from .quality import load_cases
 
-_SERVER = "http://127.0.0.1:11434"
 _METRICS = ("total_duration", "load_duration", "prompt_eval_count", "prompt_eval_duration",
             "eval_count", "eval_duration")
 
 
 def _running(tag):
     try:
-        response = httpx.get(f"{_SERVER}/api/ps", trust_env=False, follow_redirects=False, timeout=5)
+        response = httpx.get(f"{endpoint_url()}/api/ps", trust_env=False, follow_redirects=False, timeout=5)
         return next((item for item in response.raise_for_status().json()["models"]
                      if (item.get("model") or item.get("name")) == tag), None)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:

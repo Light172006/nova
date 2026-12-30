@@ -1,6 +1,6 @@
 # Milestones 01 and 02: verification report
 
-Milestone 01 is accepted. The user approved D1, D3, D4 and D5 on their proposed timelines. See the [targeted D2 investigation](desktop-network.md) for offline verification and WebView2 attribution.
+Milestone 01 is accepted. Milestone 02 is accepted with the D2 development exception. The user approved D1, D3, D4 and D5 on their proposed timelines. See the [targeted D2 investigation](desktop-network.md) for offline verification, unresolved runtime traffic and required reassessment.
 
 **Current Windows evidence** — See the [closure review and acceptance matrix](desktop-closure.md). It supersedes earlier status and recommendations below. The warm short-prompt comparison passed. Two [disconnected launches](desktop-network.md) passed. Runtime traffic remains open. Real cross-session verification is deferred under D3.
 

@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 mod instance_windows;
+#[cfg(windows)]
+mod service_windows;
 
 #[cfg(not(windows))]
 use tauri::Manager;
@@ -36,6 +38,23 @@ fn main() {
             let _ = window.set_focus();
         }
     }));
+    #[cfg(windows)]
+    let service = service_windows::Service::start(
+        std::env::current_dir().expect("NOVA source directory unavailable"),
+        std::env::args_os().any(|arg| arg == "--owned-smoke"),
+    );
+    #[cfg(windows)]
+    {
+        let exit = builder
+            .build(tauri::generate_context!())
+            .expect("failed to build NOVA desktop")
+            .run_return(|_, _| {});
+        drop(service);
+        drop(_instance);
+        std::process::exit(exit);
+    }
+
+    #[cfg(not(windows))]
     builder
         .run(tauri::generate_context!())
         .expect("failed to start NOVA desktop");
