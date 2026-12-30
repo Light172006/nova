@@ -172,11 +172,11 @@ automation:
 | `open my Nova project` or `/open notepad` | Ask Windows to open the configured target |
 | `set volume to 30 percent`, `/mute`, or `/unmute` | Change and read back the default speaker state |
 | `/battery` or `/disk C` | Read battery status or drive free space |
-| `start coding` or `/routine start coding` | Request each configured launch in order and show each outcome |
+| `start coding` or `/routine start coding` | Review the configured launches in order and approve them together |
 | `/move "C:\Users\You\Downloads\sample.txt" to "my nova project"` | Preview a move. The source must be within a configured folder and on the same drive as the destination. Adjust the example for your paths |
 | `close notepad` or `/shutdown` | Preview normal app closure or immediate Windows shutdown |
 
-Type `/confirm` as the next command to execute a preview, or `/cancel` to discard it. Use a disposable file for the move test. Nova refuses to overwrite a destination file. Closure sends a normal Windows close request, so the app can display its own save prompt. For Microsoft Store apps and classic apps registered in the Start menu, use the registered app ID. Run this in PowerShell and copy the `AppID` values from your own machine.
+Launch, volume, routine, move, close, and shutdown requests all require review. Type `/confirm` in the interactive terminal within 120 seconds, or use `/deny` or `/cancel`. A new request or a recording discards the current review. Use a disposable file for the move test. Nova refuses to overwrite a destination file. Closure sends a normal Windows close request so the app can display its own save prompt. For Microsoft Store apps and classic apps registered in the Start menu, use the registered app ID. Run this in PowerShell and copy the `AppID` values from your own machine.
 
 ```powershell
 Get-StartApps | Where-Object Name -Match 'Spotify|Notepad|Chrome|Antigravity' | Format-Table Name, AppID -AutoSize
@@ -184,7 +184,7 @@ Get-StartApps | Where-Object Name -Match 'Spotify|Notepad|Chrome|Antigravity' | 
 
 Replace the existing `executable` entry for a registered app with `app_id: 'paste the AppID here'` under the same alias. Both desktop IDs and packaged IDs such as `PackageFamily!Application` work for launching. Nova can match packaged windows by process app ID. For a desktop AppID or an app whose visible window belongs to a separate executable, set `close_executable` to the window owner's exact path. Closing still requires confirmation.
 
-Routines accept only configured launch aliases. A failure is reported against its step and later steps still run. Multiword spoken or typed open and close requests need an exact alias. Interact with app windows yourself. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Type slash commands and confirmations.
+Routines accept configured launch aliases. A failed or changed step stops subsequent launches and the response shows how far the routine got. Multiword spoken or typed open and close requests need an exact alias. Voice mode accepts spoken requests such as “open my Nova project” and “mute the speakers”. Review and decide in the terminal.
 
 ## Activity and profile
 
@@ -201,7 +201,7 @@ profile_enabled: true
 
 `/activity today`, `/activity week`, and `/activity month` summarize outcome counts by operation. Weeks start on Monday. Use `/activity last week` or `/activity last month` to review a prior period. “What did you do this week?” works from text or speech.
 
-Each summary lists event IDs. Use `/activity event 12` to inspect event 12. If there are more events, the summary displays the next page command. Nova records the operation and outcome, including failed requests, but skips confirmation previews and cancelled actions. Activity does not include chats, transcripts, query text, filenames, or automation arguments.
+Each summary lists event IDs. Use `/activity event 12` to inspect event 12. If there are more events, the summary displays the next page command. Local review and execution each produce lifecycle events, so one request can contribute more than one row. The journal retains capability, action, timestamp and outcome. Review contents stay in the session.
 
 Nova stores daily counts from raw events, weekly counts from daily summaries, and monthly counts from the weekly summaries. A week that crosses a month boundary is split for the monthly totals. To look up an older period, use commands such as `/activity day 2026-08-03`, `/activity week 2026-08-03`, or `/activity month 2026-08`. The date supplied for a week can be any day in that week.
 
@@ -219,7 +219,7 @@ Nova updates the rollups and applies retention when it records or reads activity
 | `/profile get favorite tea` | Read one value |
 | `/profile forget favorite tea` | Remove the value and prevent that direct question from reviving it from older chats |
 
-For direct name and preference questions, Nova checks the explicit profile first. Custom keys also work through `/profile get`. Profile controls do not edit conversation transcripts in Chroma. A removed value may still appear if you ask Nova to recall the original exchange.
+Set and forget commands show the current and proposed state before writing. Type `/confirm` to apply the reviewed change. For direct name and preference questions, Nova checks the explicit profile first. Custom keys also work through `/profile get`. A removed value may still appear if you ask Nova to recall the original exchange from Chroma.
 
 Activity and profile data are stored under `data/nova.sqlite3` in the repository root and ignored by Git. The database is local and unencrypted. Neither activity nor profile data is sent automatically to Gemini.
 
@@ -249,7 +249,7 @@ Start with a disposable workspace. Put three lines in `notes.txt`, then try thes
 /confirm
 ```
 
-Each command shows a diff for review. Use `/cancel` to discard it or type `/confirm` as the next command to apply it. The terminal shows **Editing** or **Creating** during the write and **Task completed** after verification. Check that the first and third lines in `notes.txt` stayed the same and that `summary.txt` was created.
+Each command shows a diff for review. Type `/confirm` in the interactive terminal to apply it, `/deny` to reject it, or `/cancel` to discard it. The terminal shows **Editing** or **Creating** during the write and **Task completed** after verification. Check that the first and third lines in `notes.txt` stayed the same and that `summary.txt` was created.
 
 Use inclusive line numbers for an existing file. For a new file, omit the range and use a relative path whose parent directory already exists. Ollama receives only the selected text, filename, and request. Nova streams unchanged bytes during the write and verifies the replacement and file size afterward. Run any project tests separately.
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from conftest import approve
 
 from nova import __main__ as cli
 from nova import coding
@@ -45,11 +46,11 @@ def test_selected_range_only_and_exact_approved_write(tmp_path, workflow):
         assert target.read_bytes() == original
 
     progress.side_effect = check_progress
-    result = app.respond("/confirm")
+    result = approve(app)
     assert result.result == "Task completed — app.py updated."
     assert target.read_bytes() == b"before private\r\n  updated\r\nafter private\r\n"
     assert app.session.history == history and not app.session.memory.mock_calls
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     progress.assert_called_once()
     model.propose_code.assert_called_once()
 
@@ -60,6 +61,7 @@ def test_cli_creation_prints_progress_and_completion(tmp_path, workflow, monkeyp
     monkeypatch.setattr(cli, "load_settings", lambda _: app.session.models.settings)
     monkeypatch.setattr(cli, "ModelManager", lambda _: app.session.models)
     monkeypatch.setattr(sys, "argv", ["nova", "--text"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     inputs = iter(["/code notes with spaces.txt | write a note", "/confirm", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
 
@@ -72,13 +74,25 @@ def test_cli_creation_prints_progress_and_completion(tmp_path, workflow, monkeyp
     assert json.loads(model.propose_code.call_args.args[0][-1]["content"])["excerpt"] == ""
 
 
+def test_review_preserves_an_existing_utf8_bom(tmp_path, workflow):
+    app, model, _ = workflow
+    model.propose_code.return_value = "value = 2"
+    target = tmp_path / "sample.py"
+    target.write_bytes(b"\xef\xbb\xbfvalue = 1\r\n")
+    preview = app.respond("/code sample.py:1-1 | update")
+    assert preview.needs_followup
+    assert "UTF-8 BOM retained" in preview.result and "-value = 1\n+value = 2" in preview.result
+    assert approve(app).status == "success"
+    assert target.read_bytes() == b"\xef\xbb\xbfvalue = 2\r\n"
+
+
 @pytest.mark.parametrize("interrupt", ["/cancel", "/reset", "/help", "/draft topic"])
 def test_unconfirmed_creation_leaves_no_file(tmp_path, workflow, interrupt):
     app, model, progress = workflow
     model.propose_code.return_value = "print('hello')"
     assert app.respond("/code new.py | add hello").needs_followup
     app.respond(interrupt)
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     assert not (tmp_path / "new.py").exists()
     progress.assert_not_called()
 
@@ -95,7 +109,7 @@ def test_changed_target_requires_new_preview(tmp_path, workflow, creating):
         command = "/code app.py:1-1 | edit file"
     assert app.respond(command).needs_followup
     target.write_text("changed elsewhere")
-    assert "Run /code again" in app.respond("/confirm").result
+    assert "Run /code again" in approve(app).result
     assert target.read_text() == "changed elsewhere"
     progress.assert_not_called()
 
@@ -135,8 +149,8 @@ def test_write_failure_preserves_original_and_cleans_up(tmp_path, workflow, monk
     target.write_text("original")
     assert app.respond("/code app.py:1-1 | edit").needs_followup
     monkeypatch.setattr(coding.os, "replace", Mock(side_effect=PermissionError))
-    assert app.respond("/confirm").status == "error"
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
+    assert approve(app).status == "error"
     progress.assert_called_once_with("Editing app.py…")
     assert target.read_text() == "original"
     assert list(tmp_path.iterdir()) == [target]
@@ -147,7 +161,7 @@ def test_disabled_by_default(tmp_path):
     models.chat = Mock()
     app = Orchestrator(ChatSession(models))
     assert "disabled" in app.respond("/code new.py | add hello").result
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     assert not list(tmp_path.iterdir())
     models.chat.propose_code.assert_not_called()
 
@@ -159,7 +173,7 @@ def test_deletion_preview_preserves_absence_of_final_newline(tmp_path, workflow)
     model.propose_code.return_value = ""
     preview = app.respond("/code sample.txt:2-2 | remove the line")
     assert "-remove\n\\ No newline at end of file" in preview.result
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert target.read_bytes() == b"keep\n"
 
 
@@ -175,7 +189,7 @@ def test_late_creation_race_does_not_overwrite(tmp_path, workflow, monkeypatch):
 
     monkeypatch.setattr(app.editor, "_check_current", create_on_commit)
     assert app.respond("/code new.txt | create a note").needs_followup
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     assert path.read_bytes() == b"another writer"
     assert list(tmp_path.iterdir()) == [path]
 
@@ -191,7 +205,7 @@ def test_web_preview_replaces_pending_edit(tmp_path, workflow, monkeypatch):
     monkeypatch.setattr(app, "_research", research)
 
     assert app.respond("Search the web for Python release notes").needs_followup
-    app.respond("/confirm")
+    approve(app)
 
     research.assert_called_once_with("Python release notes")
     assert not (tmp_path / "new.txt").exists()
@@ -236,11 +250,11 @@ def test_calculator_proposal_uses_coding_budget_and_waits_for_approval(tmp_path,
     assert not path.exists()
     if limit == 200:
         assert preview.status == "error" and "truncated" in preview.result
-        assert app.respond("/confirm").status == "error"
+        assert approve(app).status == "error"
         assert not path.exists()
     else:
         assert preview.needs_followup and "+import operator" in preview.result
-        assert app.respond("/confirm").status == "success"
+        assert approve(app).status == "success"
         assert path.read_text() == calculator
 
 
@@ -265,7 +279,7 @@ def test_path_and_handle_metadata_can_differ(tmp_path, workflow, monkeypatch):
 
     monkeypatch.setattr(coding.os, "fstat", fstat)
     assert app.respond("/code p1.c:2-2 | update the line").needs_followup
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert target.read_bytes() == b"keep\n  updated\nkeep\n"
 
 
@@ -283,7 +297,7 @@ def test_c_family_preview_and_write_remove_model_formatting(tmp_path, workflow, 
     preview = app.respond(f"/code {path} | write an example")
     assert preview.needs_followup and f"+{expected}" in preview.result
     assert fence not in preview.result
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert (tmp_path / path).read_bytes() == program.replace(source, expected).encode()
 
 
@@ -310,7 +324,7 @@ def test_c_fence_can_have_bom_spaces_and_a_longer_closer(tmp_path, workflow):
     )
     preview = app.respond("/code program.c | write a main function")
     assert preview.needs_followup and fence not in preview.result
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert (tmp_path / "program.c").read_bytes() == b"int main(void) { return 0; }\n"
 
 
@@ -324,7 +338,7 @@ def test_c_source_syntax_failure_gets_one_repair_before_preview(tmp_path, workfl
     assert preview.needs_followup and f"+{corrected}" in preview.result
     assert "parser found invalid" in model.propose_code.call_args.args[0][-1]["content"]
     assert not (tmp_path / "program.c").exists()
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert (tmp_path / "program.c").read_text() == corrected + "\n"
     assert model.propose_code.call_count == 2
 
@@ -340,7 +354,7 @@ def test_stray_fence_gets_no_pending_edit(tmp_path, workflow):
 
     assert result.status == "error" and "stray Markdown fences" in result.result
     assert model.propose_code.call_count == 2
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     progress.assert_not_called()
     assert target.read_bytes() == original
 
@@ -355,7 +369,7 @@ def test_c_range_repairs_line_break_and_keeps_surrounding_crlf(tmp_path, workflo
     preview = app.respond("/code program.c:3-3 | say new")
 
     assert preview.needs_followup and r'+    printf("new\n");' in preview.result
-    assert app.respond("/confirm").status == "success"
+    assert approve(app).status == "success"
     assert target.read_bytes() == (
         b'#include <stdio.h>\r\nint main(void) {\r\n    printf("new\\n");\r\n}\r\n'
     )
@@ -372,7 +386,7 @@ def test_python_syntax_error_never_reaches_approval(tmp_path, workflow, existing
     response = app.respond(f"/code {selector} | update")
     assert response.status == "error" and "syntax" in response.result.lower()
     assert model.propose_code.call_count == 2
-    assert app.respond("/confirm").status == "error"
+    assert approve(app).status == "error"
     assert target.exists() == existing
 
 

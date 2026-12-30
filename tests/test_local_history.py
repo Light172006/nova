@@ -1,7 +1,10 @@
 from datetime import date, timedelta
 from unittest.mock import Mock
 
-from nova.automation import PendingAction
+from conftest import approve
+
+from nova.authorization import ExecutionFailed
+from nova.automation import AudioState, Windows
 from nova.chat import ChatSession
 from nova.contracts import AgentResponse
 from nova.journal import Journal, period_bounds
@@ -36,30 +39,39 @@ def test_opt_out_leaves_no_database(tmp_path):
 
 
 def test_activity_records_execution_and_outcomes_without_payload(tmp_path):
-    app = runtime(tmp_path, activity_enabled=True, allow_web=True, allow_cloud=True)
-    app.automation = Mock(routines={})
-    app.automation.request.return_value = (
-        result("Preview for private document"),
-        PendingAction("move", "Private path"),
+    source, archive = tmp_path / "documents", tmp_path / "archive"
+    source.mkdir()
+    archive.mkdir()
+    private = source / "private document.txt"
+    private.write_text("private file contents")
+    app = runtime(
+        tmp_path, activity_enabled=True, allow_web=True, allow_cloud=True,
+        automation={"enabled": True, "folders": {"documents": str(source), "archive": str(archive)}},
     )
-    app.automation.execute.return_value = result("Private filename", "error")
+    windows = Mock(spec=Windows)
+    app.automation.windows = windows
+    windows.move.side_effect = ExecutionFailed("Could not move the file.")
     app._research = Mock(return_value=result("Private body", "partial"))
 
+    command = f'/move "{private}" to "archive"'
     app.respond("Private conversation")
-    app.respond('/move "private path" to "archive"')
+    assert app.respond(command).needs_followup
     assert app.respond("/cancel").status == "success"
-    assert app.respond("/activity today").result == "No activity recorded for today."
-    app.respond('/move "private path" to "archive"')
-    app.respond("/confirm")
+    windows.move.assert_not_called()
+    assert app.respond(command).needs_followup
+    assert approve(app).status == "error"
     app.respond("/web private query")
     listing = app.respond("What did you do this week?").result
-    assert "2 operations" in listing
-    assert "automation / move · error" in app.respond("/activity event #1").result
-    assert "web / research · partial" in app.respond("/activity event 2").result
+    assert "6 operations" in listing
+    assert "automation / move · requested" in app.respond("/activity event #1").result
+    assert "automation / move · cancelled" in app.respond("/activity event 2").result
+    assert "automation / move · approved" in app.respond("/activity event 4").result
+    assert "automation / move · execution failed" in app.respond("/activity event 5").result
+    assert "web / research · partial" in app.respond("/activity event 6").result
     assert "private" not in app.history_store.journal.path.read_bytes().lower().decode(
         "utf-8", errors="ignore"
     )
-    assert app.respond("/activity event 3").status == "error"
+    assert app.respond("/activity event 7").status == "error"
 
 
 def test_activity_expires_old_events_and_keeps_source_ids(tmp_path):
@@ -90,14 +102,18 @@ def test_summaries_use_calendar_boundaries():
 
 def test_profile_persists_edits_and_removal_across_sessions(tmp_path):
     app = runtime(tmp_path, profile_enabled=True)
-    assert app.respond("/profile set favourite tea = jasmine").status == "success"
-    assert app.respond("/profile set editor = VS Code").status == "success"
+    assert app.respond("/profile set favourite tea = jasmine").needs_followup
+    assert approve(app).status == "success"
+    assert app.respond("/profile set editor = VS Code").needs_followup
+    assert approve(app).status == "success"
     restarted = runtime(tmp_path, profile_enabled=True)
     assert restarted.respond("What is my favorite tea?").result == "Your favorite tea is jasmine."
     assert restarted.respond("/profile get editor").result == "VS Code"
-    assert restarted.respond("/profile set favorite tea = mint").status == "success"
+    assert restarted.respond("/profile set favorite tea = mint").needs_followup
+    assert approve(restarted).status == "success"
     assert "favorite tea: mint" in restarted.respond("/profile show").result
-    assert restarted.respond("/profile forget fav tea").status == "success"
+    assert restarted.respond("/profile forget fav tea").needs_followup
+    assert approve(restarted).status == "success"
     assert "favorite tea" not in restarted.respond("/profile show").result
     assert "No saved profile" in restarted.respond("What is my favorite tea?").result
     assert restarted.respond("What is my name?").result == "Normal chat"
@@ -106,10 +122,15 @@ def test_profile_persists_edits_and_removal_across_sessions(tmp_path):
 
 def test_storage_failure_does_not_fail_a_windows_action(tmp_path, caplog):
     app = runtime(tmp_path, activity_enabled=True)
-    app.automation = Mock(routines={})
-    app.automation.request.return_value = result("Volume is 30%."), None
+    app.automation.windows = Mock(spec=Windows)
+    app.automation.windows.audio_state.return_value = AudioState("Speaker", 0.50, False)
+    app.automation.windows.audio.return_value = "Volume is 30%."
+    automation = app.automation.settings.model_copy(update={"enabled": True})
+    app.automation.settings = automation
+    app.session.models.settings = app.session.models.settings.model_copy(update={"automation": automation})
     app.history_store.journal.path.mkdir()
-    assert app.respond("/volume 30").result == "Volume is 30%."
+    assert app.respond("/volume 30").needs_followup
+    assert approve(app).result == "Volume is 30%."
     assert "Could not save" in caplog.text
     assert app.respond("/activity").status == "error"
 

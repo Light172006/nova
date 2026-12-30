@@ -5,6 +5,14 @@ import re
 import sqlite3
 from datetime import date
 
+from .authorization import (
+    Invocation,
+    Operation,
+    Rejected,
+    StepPreview,
+    credential_label,
+    review_text,
+)
 from .contracts import AgentResponse
 from .identity import question_key
 from .journal import Journal
@@ -38,12 +46,15 @@ class LocalHistory:
     def record(
         self, capability: str, action: str, result: AgentResponse[str]
     ) -> AgentResponse[str]:
+        self.record_outcome(capability, action, result.status)
+        return result
+
+    def record_outcome(self, capability: str, action: str, outcome: str) -> None:
         if self.settings.activity_enabled:
             try:
-                self.journal.record(capability, action, result.status)
+                self.journal.record(capability, action, outcome)
             except (OSError, sqlite3.Error):
                 logger.warning("Could not save this activity. Check access to the data folder.")
-        return result
 
     def activity(self, argument: str) -> AgentResponse[str]:
         if not self.settings.activity_enabled:
@@ -106,20 +117,8 @@ class LocalHistory:
                     "\n".join(f"{key}: {value}" for key, value in facts.items())
                     or "No saved profile values."
                 )
-            if verb == "set":
-                key, sep, value = rest.partition("=")
-                value = value.strip()
-                if not sep or not value or len(value) > 500 or not value.isprintable():
-                    return _response(
-                        "Use /profile set KEY = VALUE, up to 500 printable characters.", error=True
-                    )
-                self.journal.set_fact(_profile_key(key), value)
-                return _response("Saved profile value.")
-            if verb == "forget":
-                self.journal.set_fact(_profile_key(rest), None)
-                return _response(
-                    "Removed profile value. Conversation transcripts are stored separately."
-                )
+            if verb in {"set", "forget"}:
+                return _response("Profile changes require a reviewed operation.", error=True)
             if verb == "get":
                 _, value = self.journal.fact(_profile_key(rest))
                 return _response(value if value is not None else "No saved profile value.")
@@ -128,6 +127,47 @@ class LocalHistory:
         except (OSError, sqlite3.Error):
             return _response("Could not access the local profile.", error=True)
         return _response("Use /profile show, get KEY, set KEY = VALUE, or forget KEY.", error=True)
+
+    def prepare_profile(self, argument: str) -> Operation | None:
+        verb, _, rest = argument.strip().partition(" ")
+        verb = verb.casefold()
+        if verb not in {"set", "forget"}:
+            return None
+        if not self.settings.profile_enabled:
+            raise Rejected("Enable profile_enabled in config/config.yaml to use the profile.")
+        key, value = rest, None
+        if verb == "set":
+            key, sep, value = rest.partition("=")
+            value = value.strip()
+            if not sep or not value or len(value) > 500 or not value.isprintable():
+                raise Rejected("Use /profile set KEY = VALUE, up to 500 printable characters.")
+        key = _profile_key(key)
+        if credential_label(key):
+            raise Rejected("Profile changes cannot review credentials. Choose a different profile key.")
+        journal = self.journal
+        expected = journal.fact_snapshot(key)
+        for candidate in (expected.value, value):
+            if candidate is not None:
+                review_text(candidate)
+
+        def revalidate() -> None:
+            if (not self.settings.profile_enabled or self.journal is not journal
+                    or journal.fact_snapshot(key) != expected):
+                raise Rejected("The local profile or saved value changed. Request a fresh preview.")
+
+        preview = StepPreview(
+            key,
+            "Save this value to the persistent profile." if verb == "set"
+            else "Remove this value from the persistent profile. Saved conversations are separate.",
+            details=(("Profile database", str(expected.path)),
+                     ("Current value", repr(expected.value) if expected.value is not None else "(none)"),
+                     ("Proposed value", repr(value) if value is not None else "(remove)")),
+        )
+        return Operation(
+            "profile", "set" if value is not None else "forget",
+            (Invocation(preview, journal.set_fact, (key, value, expected)),),
+            revalidate,
+        )
 
     def answer_profile_question(self, text: str) -> AgentResponse[str] | None:
         if not self.settings.profile_enabled:

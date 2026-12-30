@@ -1,6 +1,15 @@
 import httpx
 import pytest
 
+from nova.authorization import Decision
+
+
+def approve(app):
+    review = app.authorization.pending
+    if review is None:
+        return app.respond("/confirm")
+    return app.decide_local(review, Decision.APPROVE)
+
 
 @pytest.fixture
 def mock_ollama_client(monkeypatch):

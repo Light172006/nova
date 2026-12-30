@@ -2,10 +2,21 @@
 
 import sqlite3
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from .authorization import Rejected, _Permit, require_permit
+
 PAGE_SIZE = 10
+
+
+@dataclass(frozen=True)
+class FactSnapshot:
+    path: Path
+    identity: tuple[int, int]
+    present: bool
+    value: str | None
 
 
 def period_bounds(period: str, today: date) -> tuple[date, date]:
@@ -233,11 +244,34 @@ class Journal:
 
     def fact(self, key: str) -> tuple[bool, str | None]:
         with self._connection() as db:
-            row = db.execute("SELECT value FROM profile WHERE key = ?", (key,)).fetchone()
+            return self._fact(db, key)
+
+    @staticmethod
+    def _fact(db: sqlite3.Connection, key: str) -> tuple[bool, str | None]:
+        row = db.execute("SELECT value FROM profile WHERE key = ?", (key,)).fetchone()
         return (False, None) if row is None else (True, row["value"])
 
-    def set_fact(self, key: str, value: str | None) -> None:
+    def _profile_location(self) -> tuple[Path, tuple[int, int]]:
+        path = self.path.resolve(strict=True)
+        info = path.stat()
+        return path, (info.st_dev, info.st_ino)
+
+    def fact_snapshot(self, key: str) -> FactSnapshot:
         with self._connection() as db:
+            return FactSnapshot(*self._profile_location(), *self._fact(db, key))
+
+    def set_fact(
+        self, key: str, value: str | None, expected: FactSnapshot | None = None, *,
+        permit: _Permit | None = None,
+    ) -> str:
+        permit = require_permit(permit, self.set_fact, key, value, expected)
+        if expected is None or self._profile_location() != (expected.path, expected.identity):
+            raise Rejected("The profile storage changed. Request a fresh preview.")
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if FactSnapshot(*self._profile_location(), *self._fact(db, key)) != expected:
+                raise Rejected("The saved profile value changed. Request a fresh preview.")
+            permit.checkpoint()
             db.execute(
                 """
                 INSERT INTO profile(key, value) VALUES (?, ?)
@@ -245,3 +279,6 @@ class Journal:
             """,
                 (key, value),
             )
+        if value is None:
+            return "Removed profile value. Conversation transcripts are stored separately."
+        return "Saved profile value."
