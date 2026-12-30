@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 from pydantic import ValidationError
 
-from nova.ollama import LocalChat, ModelError, _check_local, thinking_options
+from nova.ollama import LocalChat, ModelError, _check_local, endpoint_url, thinking_options
 from nova.settings import Settings
 from nova.voice_io import DEFAULT_VOICE
 
@@ -38,7 +38,7 @@ def _command_output(*args: str) -> str | None:
 
 def _inventory() -> tuple[str | None, list[dict], str]:
     with httpx.Client(
-        base_url="http://127.0.0.1:11434", trust_env=False, follow_redirects=False, timeout=5,
+        base_url=endpoint_url(), trust_env=False, follow_redirects=False, timeout=5,
     ) as client:
         try:
             version = client.get("/api/version").raise_for_status().json()

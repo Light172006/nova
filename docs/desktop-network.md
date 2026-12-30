@@ -1,6 +1,6 @@
 # Milestone 02 · D2 network review
 
-Windows 11 build 26300, WebView2 159.0.4402.78, 30 December 2026. Milestone 01 accepted. D1, D3, D4 and D5 were approved for the timelines in the [closure review](desktop-closure.md). D2 is open. No milestone 03 changes.
+Windows 11 build 26300, WebView2 159.0.4402.78, 30 December 2026. Milestone 01 accepted. Milestone 02 accepted with a documented D2 development exception. D1, D3, D4 and D5 were approved for the timelines in the [closure review](desktop-closure.md). The unresolved runtime finding below retains its technical status.
 
 The tested release SHA-256 was `ee53b4d2125633609dc95ed869c87c1742f7527e9fc548e36f7ecdc2d762ad9f`, matching the previous review. The application was not rebuilt. The branch includes the previous uncommitted closure work and this targeted review.
 
@@ -35,7 +35,7 @@ The cached launcher checks WebView2, source and locks and starts the release. On
 
 No production flag, global policy or suppression of security services was applied. Microsoft [discourages production dependence on WebView2 flags](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags). The [ECS policy](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-webview-policies#experimentationandconfigurationservicecontrol) allows configuration-only or restricted behavior, but is an administrative setting and Microsoft discourages disabling communication. Neither setting establishes control over the separate browser sockets. [WebView2 privacy guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy) distinguishes required data, optional diagnostics and SmartScreen. Disabling protection, crash handling or updates to suppress an unidentified connection is unjustified.
 
-Keep local-only rendering, the sandbox, TLS, security updates and SmartScreen. Explicitly constrain navigation and new windows before adding untrusted content. Keep secrets out of the webview and require backend authorization for future application egress. Before claiming zero egress, obtain process-attributed native endpoint diagnostics in an approved isolated environment or a vendor explanation and decide whether the runtime behavior is acceptable. D2 remains open for that decision.
+Keep local-only rendering, restrictive CSP, the sandbox, TLS, security updates and SmartScreen. Explicitly constrain navigation and new windows before adding untrusted content. Keep secrets out of the webview and require backend authorization for future application egress. The owner accepted the runtime risk for continued development. Reassess before introducing sensitive renderer content, before milestone 05 sign-off and in the milestone 16 security review. Zero-egress claims require additional evidence.
 
 ## Cached launch test
 

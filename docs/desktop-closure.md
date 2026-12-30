@@ -1,6 +1,6 @@
 # Windows closure review for milestones 01 and 02
 
-30 December 2026 · **REQUEST CHANGES**. Milestone 01 was accepted. D1, D3, D4 and D5 were subsequently approved for the timelines below. See the [targeted D2 report](desktop-network.md) for the latest offline and network evidence. No milestone 03 code was added.
+30 December 2026 · The owner accepted **milestone 01** and accepted **milestone 02 with the D2 development exception**. D1, D3, D4 and D5 were approved for the timelines below. Historical measurements and technical statuses remain evidence. See the [targeted D2 report](desktop-network.md) and [separate milestone 03 implementation report](desktop-owned-service.md).
 
 ## Provenance and scope
 
@@ -28,7 +28,7 @@ Scope follows steps 01–02 in section 9, the launcher requirements in section 4
 | 02 No unexpected external connections across the desktop tree | FAIL | D2. WebView2 browser process established HTTPS. No NOVA host socket observed | No for isolated backend development. Review before exposing private content |
 | 02 Missing/stale cache and failed/interrupted preparation | PASS | Source mutation, failing npm and interrupted stub removed eligibility, restoring source alone still rejected. Real preparation rebuilt and launched. No full rebuild inside the interrupted fixture | No |
 | 02 Same-session focus, concurrent starts, wrong build, stale records and crash recovery | PASS | Final release integration results below, including copied image | No |
-| 02 Same SID in two real sessions | NOT TESTED | D3. Only services and console present. Simulated absent record passed | No for isolated development. Required before relying on cross-session exclusivity |
+| 02 Same SID in two real sessions | DEFERRED — TARGET ENVIRONMENT UNAVAILABLE | D3. No second interactive session. Simulated absent record passed | Required before claiming multi-session Windows support |
 | 02 Different-user isolation and forced OS foreground denial | NOT TESTED | D4. Unexpected ACL and wrong executable tested. Earlier focus error does not prove OS denial | No within the single-user scope |
 | 02 Normal/early close, tracked cleanup and 15 s recovery | PASS | Both launch fixtures exited 0. Three resource trials, no tracked survivors | No |
 | 02 Empty shell cost and reassessment | PASS | Sampled startup/steady RAM under 450/350 MiB. Earlier five-minute idle/minimized CPU below 1/0.5%. Keep Tauri | No |
@@ -39,8 +39,8 @@ Scope follows steps 01–02 in section 9, the launcher requirements in section 4
 ## Decisions requested
 
 - **D1** — Dependency cache state and target-specific downloads vary. The shell has one locked desktop build and no optional runtime groups yet. Risk is unexpected transfer cost. Add estimates and group selection at first-run setup before distribution, by step 16. This does not affect the service protocol.
-- **D2** — The [targeted review](desktop-network.md) verified both disconnected launches. The remaining decision concerns browser-process HTTPS traffic that also occurs in the minimal control. Its purpose and payload are unknown. Keep 02 open pending a decision on runtime traffic before starting 03.
-- **D3** — Propose a two-session test on a supporting Windows host before 03 ownership acceptance. Start the same build in A, launch in B with the same SID, verify the switch-session notice, one owner, no cross-session focus, then exit A and retry in B. Risk is duplicate resource owners or false refusal. Do not depend on the mutex alone for service ownership.
+- **D2** — Accepted development exception. The [targeted review](desktop-network.md) verified both disconnected launches. Unidentified browser-process HTTPS traffic also occurs in the minimal control. The payload and purpose remain unresolved. Reassess the privacy and network risk before sensitive renderer content, before milestone 05 sign-off, and at milestone 16 security review. Preserve TLS, sandboxing, security updates, restrictive CSP and existing protections.
+- **D3** — The owner revised the initial support scope to native Windows desktop, single user, one interactive session and local inference. Native same-SID multi-session ownership and handoff remain unverified and are mandatory before expanding support. Keep the existing ownership protections. See the [lab runbook](desktop-d3-lab.md) and [engineering backlog](engineering-backlog.md).
 - **D4** — Propose a separate account and a controlled foreground-policy test by step 06. Neither condition was available as a controlled fixture. Risk is spurious denial or an untested identity boundary. No elevation or session-policy changes were made.
 - **D5** — Global compositor allocation is shared. A static shell lacks the matching owned worker and audio workload. Recheck reserve (≥384 MiB) with the owned service at 03, compare 60 s engine deltas (≤3 idle and ≤8 active percentage points), compositor-inclusive 150/250 MiB and sustained behavior at 10–11, then audio at 14–15. Risk is reduced headroom, offload or contention. The earlier static comparison cannot establish these integrated limits. Stop feedback, wake, model swaps, animated modes, long drift and release stress cycles belong to later plan gates.
 

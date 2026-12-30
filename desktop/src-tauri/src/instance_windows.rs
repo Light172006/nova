@@ -323,6 +323,13 @@ unsafe extern "system" fn find_window(hwnd: HWND, data: LPARAM) -> i32 {
     1
 }
 
+fn verify_owner_session(pid: u32, session: u32, owner: Option<u32>) -> Result<(), String> {
+    if pid == 0 || owner != Some(session) {
+        return Err("The session owner could not be verified".into());
+    }
+    Ok(())
+}
+
 unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
     let mut session = 0;
     if ProcessIdToSessionId(GetCurrentProcessId(), &mut session) == 0 {
@@ -338,9 +345,8 @@ unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
     }
     let process = OwnedHandle(process);
     let mut owner_session = 0;
-    if pid == 0 || ProcessIdToSessionId(pid, &mut owner_session) == 0 || owner_session != session {
-        return Err("The session owner could not be verified".into());
-    }
+    let known_session = ProcessIdToSessionId(pid, &mut owner_session) != 0;
+    verify_owner_session(pid, session, known_session.then_some(owner_session))?;
     if process_sid(process.0).as_deref() != Ok(sid) {
         return Err("The session owner has an unexpected identity".into());
     }
@@ -447,6 +453,14 @@ pub fn acquire() -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_different_or_unavailable_session_and_zero_pid() {
+        assert!(verify_owner_session(42, 1, Some(1)).is_ok());
+        assert!(verify_owner_session(42, 1, Some(2)).is_err());
+        assert!(verify_owner_session(42, 1, None).is_err());
+        assert!(verify_owner_session(0, 1, Some(1)).is_err());
+    }
 
     #[test]
     fn rejects_an_incorrect_access_mask_even_for_the_same_owner() {

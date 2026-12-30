@@ -2,8 +2,9 @@
 
 #[cfg(windows)]
 mod instance_windows;
+#[cfg(windows)]
+mod service_windows;
 
-#[cfg(not(windows))]
 use tauri::Manager;
 
 fn main() {
@@ -36,6 +37,36 @@ fn main() {
             let _ = window.set_focus();
         }
     }));
+    #[cfg(windows)]
+    {
+        let service = service_windows::Lifecycle::default();
+        let setup = service.clone();
+        let on_exit = service.clone();
+        let exit = builder
+            .setup(move |app| {
+                let window = app
+                    .get_webview_window("main")
+                    .ok_or("NOVA window is missing")?;
+                setup.attach(window.hwnd()?.0)?;
+                setup.start(
+                    std::env::current_dir()?,
+                    std::env::args_os().any(|arg| arg == "--owned-smoke"),
+                );
+                Ok(())
+            })
+            .build(tauri::generate_context!())
+            .expect("failed to build NOVA desktop")
+            .run_return(move |_, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    on_exit.stop();
+                }
+            });
+        service.stop();
+        drop(_instance);
+        std::process::exit(exit);
+    }
+
+    #[cfg(not(windows))]
     builder
         .run(tauri::generate_context!())
         .expect("failed to start NOVA desktop");

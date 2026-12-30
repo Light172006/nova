@@ -4,6 +4,7 @@ import os
 import ssl
 from collections.abc import Callable
 from contextlib import closing, suppress
+from contextvars import ContextVar, copy_context
 from functools import lru_cache
 from queue import Empty, Queue
 from threading import Event, Thread, current_thread, main_thread
@@ -21,6 +22,14 @@ class ModelError(RuntimeError):
 
 
 T = TypeVar("T")
+
+_owned_endpoint: ContextVar[Callable[[], str] | None] = ContextVar("owned_ollama", default=None)
+
+
+def endpoint_url() -> str:
+    """Resolve the scoped desktop endpoint, or the existing CLI loopback default."""
+    owned = _owned_endpoint.get()
+    return owned() if owned is not None else "http://127.0.0.1:11434"
 
 
 @lru_cache(maxsize=1)
@@ -62,7 +71,8 @@ def _interruptible(operation: Callable[[], T]) -> T:
         finally:
             stopped.set()
 
-    Thread(target=request, daemon=True).start()
+    context = copy_context()
+    Thread(target=context.run, args=(request,), daemon=True).start()
     while True:
         try:
             result = results.get(timeout=0.05)
@@ -84,7 +94,7 @@ def _windows_request(operation: Callable[[httpx.Client], T]) -> T:
 
 
 def _post(path: str, model: str, *, _client: httpx.Client | None = None, **payload) -> dict:
-    url = f"http://127.0.0.1:11434/api/{path}"
+    url = f"{endpoint_url()}/api/{path}"
     body = {"model": model, **payload}
     try:
         if _client is not None:
@@ -100,15 +110,19 @@ def _post(path: str, model: str, *, _client: httpx.Client | None = None, **paylo
     except httpx.TimeoutException as exc:
         raise ModelError("Ollama timed out. Try a smaller model or a shorter session.") from exc
     except httpx.HTTPError as exc:
-        raise ModelError("Cannot reach Ollama on port 11434. Open Ollama or run ollama serve.") from exc
+        if _owned_endpoint.get() is None:
+            raise ModelError("Cannot reach Ollama on port 11434. Open Ollama or run ollama serve.") from exc
+        raise ModelError("Cannot reach the selected local Ollama server.") from exc
     if response.status_code == 404:
-        raise ModelError(f"Model unavailable. Run ollama pull {model} and retry.")
+        if _owned_endpoint.get() is None:
+            raise ModelError(f"Model unavailable. Run ollama pull {model} and retry.")
+        raise ModelError("The selected model is unavailable on the local Ollama server.")
     if not response.is_success:
         raise ModelError(f"Ollama returned HTTP {response.status_code}. Check ollama list and the server log.")
     try:
         data = response.json()
     except ValueError as exc:
-        raise ModelError("Ollama returned invalid JSON. Check the service on port 11434.") from exc
+        raise ModelError("The local Ollama server returned invalid JSON.") from exc
     if not isinstance(data, dict) or "error" in data:
         raise ModelError("Unexpected Ollama response. Check the server log.")
     return data
@@ -134,14 +148,15 @@ def thinking_options(info: dict) -> dict:
 
 def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
     options = {"json": {"model": model, "stream": True, **payload}}
+    url = f"{endpoint_url()}/api/chat"
     if client is None:
         stream = httpx.stream(
-            "POST", "http://127.0.0.1:11434/api/chat", **options,
+            "POST", url, **options,
             trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180, connect=5),
             verify=_local_tls_context(),
         )
     else:
-        stream = client.stream("POST", "http://127.0.0.1:11434/api/chat", **options, follow_redirects=False)
+        stream = client.stream("POST", url, **options, follow_redirects=False)
     try:
         with stream as response:
             if not response.is_success:
@@ -161,7 +176,7 @@ def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
     except httpx.HTTPError as exc:
         raise ModelError("Lost the connection to Ollama during generation.") from exc
     except ValueError as exc:
-        raise ModelError("Ollama returned invalid JSON. Check the service on port 11434.") from exc
+        raise ModelError("The local Ollama server returned invalid JSON.") from exc
 
 
 class LocalChat:

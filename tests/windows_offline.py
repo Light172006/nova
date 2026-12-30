@@ -89,7 +89,7 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $w = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{handle})
 $items = $w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
 $names = @($items | Where-Object {{ !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 }} | ForEach-Object {{ $_.Current.Name }})
-($names -contains 'NOVA is starting') -and ($names -contains 'The desktop shell is ready. Assistant features are not connected yet.') -and ($names -like 'Local window*No model running').Count -gt 0
+($names -contains 'NOVA is starting') -and ($names -contains 'The desktop shell is ready. Assistant features are not connected yet.') -and ($names -like 'Local window*Chat controls unavailable').Count -gt 0
 """)
     require(result == 'True', 'Expected visible UI Automation text missing')
     log(visible_heading_description_status=True)
