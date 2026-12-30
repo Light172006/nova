@@ -1,0 +1,11 @@
+:root { font-family: system-ui, sans-serif; color: #f1f5f9; background: #080a0f; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+.shell { min-height: 100vh; padding: 2rem; display: grid; grid-template-rows: auto 1fr; }
+.wordmark { color: #f1f5f9; font-size: .9rem; font-weight: 750; letter-spacing: .18em; margin: 0; }
+section { align-self: center; justify-self: center; max-width: 34rem; padding: 2rem 0; text-align: center; }
+.status-mark { width: 4rem; height: 4rem; margin: 0 auto 2rem; border: 1px solid #67e8f9; border-radius: 50%; }
+.eyebrow { color: #67e8f9; letter-spacing: .12em; text-transform: uppercase; font-size: .75rem; font-weight: 700; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); margin: .5rem 0 1rem; }
+.description { color: #cbd5e1; font-size: 1.1rem; line-height: 1.6; }
+.status { color: #94a3b8; font-size: .9rem; margin-top: 2rem; }

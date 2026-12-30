@@ -9,6 +9,7 @@ config/config.yaml
 # Virtual environments
 venv/
 .venv/
+.venv-desktop-test/
 env/
 ENV/
 
@@ -45,3 +46,9 @@ data/
 
 # Local evaluation runs
 /evaluation/results/
+
+# Desktop build outputs and local cache
+/desktop/node_modules/
+/desktop/src-tauri/target/
+/desktop/.cache/
+/desktop/src-tauri/gen/
