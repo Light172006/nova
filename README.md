@@ -60,11 +60,11 @@ When Nova recognizes a personal history question, it looks for your own statemen
 
 ## Windows automation
 
-Enable automation to open configured apps and folders, change speaker volume, check storage or battery, and run launch routines. Nova previews file moves, close requests and shutdown before accepting typed confirmation. See the [Windows setup](docs/setup.md#windows-automation).
+Enable automation to open configured apps and folders, change speaker volume, check storage or battery, and run launch routines. Nova previews each local change before accepting approval in the interactive terminal. Battery and disk checks run immediately. See the [Windows setup](docs/setup.md#windows-automation).
 
 ## Activity and profile
 
-Use `activity_enabled: true` to record the outcome of automation and web requests. Stored daily, weekly, and monthly summaries have their own retention. Try `/activity week` for a summary or `/activity event 1` for the first event. Set `profile_enabled: true` to manage explicit facts with `/profile`. [Local history setup](docs/setup.md#activity-and-profile)
+Use `activity_enabled: true` to record review and execution outcomes. Stored daily, weekly, and monthly summaries have their own retention. Try `/activity week` for a summary or `/activity event 1` for the first event. Set `profile_enabled: true` to manage explicit facts with `/profile`. Typing `/confirm` at the review prompt approves a profile change. [Local history setup](docs/setup.md#activity-and-profile)
 
 ## Privacy and configuration
 

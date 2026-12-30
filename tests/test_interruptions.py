@@ -5,9 +5,10 @@ from unittest.mock import Mock
 import pytest
 
 from nova import __main__ as cli
-from nova.automation import Automation, PendingAction
-from nova.orchestrator import reply
+from nova.authorization import Invocation, Operation, StepPreview
+from nova.automation import Automation
 from nova.models import ModelManager
+from nova.orchestrator import reply
 from nova.settings import Settings
 
 
@@ -28,10 +29,15 @@ def test_cli_interrupt_returns_to_prompt_clears_pending(monkeypatch, capsys, sta
         voice.say.side_effect = [None, KeyboardInterrupt]
         command = "Search the web for eclipses"
     else:
+        executor = Mock(side_effect=KeyboardInterrupt)
+        operation = Operation(
+            "automation", "close",
+            (Invocation(StepPreview("editor", "Request window closure."), executor, ()),),
+            lambda: None,
+        )
         monkeypatch.setattr(Automation, "request", Mock(
-            return_value=(reply("Preview close", followup=True), PendingAction("close", "editor")),
+            return_value=(reply("Preview close", followup=True), operation),
         ))
-        monkeypatch.setattr(Automation, "execute", Mock(side_effect=KeyboardInterrupt))
         preview = "close editor"
         command = "/confirm"
 
@@ -39,6 +45,7 @@ def test_cli_interrupt_returns_to_prompt_clears_pending(monkeypatch, capsys, sta
     monkeypatch.setattr(cli, "ModelManager", Mock(return_value=models))
     monkeypatch.setattr(cli, "VoiceIO", Mock(return_value=voice))
     monkeypatch.setattr(sys, "argv", ["nova", "--voice"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     console = Mock(side_effect=[preview, command, "/confirm", KeyboardInterrupt])
     monkeypatch.setattr("builtins.input", console)
     cli.main()
@@ -48,6 +55,7 @@ def test_cli_interrupt_returns_to_prompt_clears_pending(monkeypatch, capsys, sta
     assert "No pending query" in output
     if stage == "confirmed":
         assert "Outcome unknown" in output and "cancelled" not in output
+        executor.assert_called_once()
 
 
 def test_interrupted_generation_never_saves_to_memory(monkeypatch):

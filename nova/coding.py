@@ -4,24 +4,40 @@ import difflib
 import json
 import os
 import re
-import shutil
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import file_digest, sha256
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
+from .authorization import (
+    ExecutionFailed,
+    Invocation,
+    Operation,
+    Rejected,
+    StepPreview,
+    UnknownOutcome,
+    _Permit,
+    require_permit,
+)
 from .contracts import ChatModel, Message
-from .source_format import SourceFormatError, check_new_source, check_python, normalize_source
+from .source_format import (
+    SourceFormatError,
+    check_new_source,
+    check_python,
+    normalize_source,
+)
 
 MAX_EDIT_BYTES = 8192
 COPY_BUFFER_BYTES = 65536
 _RANGE = re.compile(r"(.+):([0-9]{1,9})-([0-9]{1,9})")
 _STALE = "The file or its location changed after the preview. Run /code again."
+_UTF8_BOM = b"\xef\xbb\xbf"
 
 
-class CodingError(RuntimeError):
+class CodingError(Rejected):
     """A workspace edit failed and can be explained without exposing file contents."""
 
 
@@ -54,12 +70,15 @@ def _location(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
-def _copy_prefix(source: BinaryIO, destination: BinaryIO, length: int) -> None:
+def _copy_prefix(
+    source: BinaryIO, write: Callable[[bytes], object], length: int, digest_update: Callable[[bytes], None],
+) -> None:
     while length:
         chunk = source.read(min(length, COPY_BUFFER_BYTES))
         if not chunk:
             raise CodingError(_STALE)
-        destination.write(chunk)
+        digest_update(chunk)
+        write(chunk)
         length -= len(chunk)
 
 
@@ -97,14 +116,21 @@ class PendingEdit:
     parent: tuple[int, int]
     original: os.stat_result | None
     opened: os.stat_result | None
+    digest: bytes | None
     offset: int
     before: bytes
     after: bytes
     first_line: int
 
+    @property
+    def has_bom(self) -> bool:
+        return self.offset == 0 and self.before.startswith(_UTF8_BOM)
+
     def preview(self) -> str:
         def diff_lines(data: bytes) -> list[str]:
             # Split on the same newline used when selecting a range.
+            if self.has_bom:
+                data = data.removeprefix(_UTF8_BOM)
             lines = _decode_text(data).replace("\r\n", "\n").split("\n")
             return [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
 
@@ -151,6 +177,11 @@ class WorkspaceEditor:
 
         path = root
         for index, part in enumerate(relative.parts, 1):
+            name = part.casefold()
+            if (name.startswith(".env.") or name in {
+                    ".env", ".envrc", "credentials", "secrets", ".aws", ".ssh", ".netrc", ".npmrc", ".pypirc",
+                } or PureWindowsPath(part).suffix.casefold() in {".pem", ".key", ".pfx", ".p12"}):
+                raise CodingError("Choose a source file without credentials or private keys.")
             path = path / part
             try:
                 info = path.lstat()
@@ -171,6 +202,7 @@ class WorkspaceEditor:
         parent = _location(path.parent.stat())
         offset, before = 0, b""
         opened = None
+        digest = None
         if original is None:
             if request.lines is not None:
                 raise CodingError("Omit the line range when creating a file.")
@@ -183,12 +215,14 @@ class WorkspaceEditor:
                 if not stat.S_ISREG(opened.st_mode) or opened.st_size != original.st_size:
                     raise CodingError(_STALE)
                 offset, before = _selected_bytes(source, *request.lines)
+                source.seek(0)
+                digest = file_digest(source, "sha256").digest()
                 if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
                     raise CodingError(_STALE)
             if _file_stamp(path.lstat()) != _file_stamp(original):
                 raise CodingError(_STALE)
 
-        bom = b"\xef\xbb\xbf" if offset == 0 and before.startswith(b"\xef\xbb\xbf") else b""
+        bom = _UTF8_BOM if offset == 0 and before.startswith(_UTF8_BOM) else b""
         excerpt = _decode_text(before[len(bom):])
         plain_excerpt = excerpt.replace("\r\n", "\n")
         if "\r" in plain_excerpt or (b"\r\n" in before and b"\n" in before.replace(b"\r\n", b"")):
@@ -248,8 +282,30 @@ class WorkspaceEditor:
         if original is not None and before == replacement:
             raise CodingError("Ollama proposed no changes.")
         return PendingEdit(
-            request.filename, path, parent, original, opened, offset, before, replacement,
+            request.filename, path, parent, original, opened, digest, offset, before, replacement,
             request.lines[0] if request.lines else 1,
+        )
+
+    def prepare(
+        self, request: CodeRequest, model: ChatModel, progress: Callable[[str], None],
+    ) -> Operation:
+        edit = self.propose(request, model)
+        original = edit.original
+        creating = original is None
+        details = [
+            ("Parent identity", str(edit.parent)),
+            ("File identity", "new file" if original is None else str(_location(original))),
+        ]
+        if edit.has_bom:
+            details.append(("Encoding", "UTF-8 BOM retained"))
+        preview = StepPreview(
+            str(edit.path), "Create this file." if creating else "Replace the selected text in this file.",
+            details=tuple(details), diff=edit.preview(),
+        )
+        return Operation(
+            "coding", "create" if creating else "edit",
+            (Invocation(preview, self.apply, (edit, progress)),),
+            lambda: self._check_snapshot(edit),
         )
 
     def _check_current(self, edit: PendingEdit) -> None:
@@ -262,27 +318,46 @@ class WorkspaceEditor:
         elif _file_stamp(current) != _file_stamp(edit.original):
             raise CodingError(_STALE)
 
-    def apply(self, edit: PendingEdit, progress: Callable[[str], None]) -> str:
+    def _check_snapshot(self, edit: PendingEdit) -> None:
         self._check_current(edit)
+        if edit.opened is not None:
+            with edit.path.open("rb") as source:
+                if (_file_stamp(os.fstat(source.fileno())) != _file_stamp(edit.opened)
+                        or file_digest(source, "sha256").digest() != edit.digest
+                        or _file_stamp(os.fstat(source.fileno())) != _file_stamp(edit.opened)):
+                    raise CodingError(_STALE)
+
+    def apply(
+        self, edit: PendingEdit, progress: Callable[[str], None], *,
+        permit: _Permit | None = None,
+    ) -> str:
+        permit = require_permit(permit, self.apply, edit, progress)
         opened = edit.opened
         creating = opened is None
         progress(f"{'Creating' if creating else 'Editing'} {edit.filename}…")
+        self._check_current(edit)
         temporary = None
         try:
             with NamedTemporaryFile(dir=edit.path.parent, delete=False) as staged:
                 temporary = Path(staged.name)
-                if creating:
+                if opened is None:
                     staged.write(edit.after)
                 else:
                     with edit.path.open("rb") as source:
                         if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
                             raise CodingError(_STALE)
-                        _copy_prefix(source, staged, edit.offset)
-                        if source.read(len(edit.before)) != edit.before:
+                        digest = sha256()
+                        _copy_prefix(source, staged.write, edit.offset, digest.update)
+                        selected = source.read(len(edit.before))
+                        if selected != edit.before:
                             raise CodingError(_STALE)
+                        digest.update(selected)
                         staged.write(edit.after)
-                        shutil.copyfileobj(source, staged, COPY_BUFFER_BYTES)
-                        if _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened):
+                        while chunk := source.read(COPY_BUFFER_BYTES):
+                            digest.update(chunk)
+                            staged.write(chunk)
+                        if (digest.digest() != edit.digest
+                                or _file_stamp(os.fstat(source.fileno())) != _file_stamp(opened)):
                             raise CodingError(_STALE)
                 staged.flush()
                 os.fsync(staged.fileno())
@@ -290,6 +365,7 @@ class WorkspaceEditor:
             if edit.original is not None and os.name != "nt":
                 temporary.chmod(edit.original.st_mode & 0o777)
             self._check_current(edit)
+            permit.checkpoint()
             if creating:
                 # Publish without overwriting a file created since the preview.
                 if os.name == "nt":
@@ -307,11 +383,13 @@ class WorkspaceEditor:
                         and current.read(len(edit.after)) == edit.after
                     )
             except OSError as exc:
-                raise CodingError("The file was written, but verification failed. Inspect it before retrying.") from exc
+                raise UnknownOutcome("The file was written, but verification failed. Inspect it before retrying.") from exc
             if not verified:
-                raise CodingError("The file was written, but verification failed. Inspect it before retrying.")
+                raise UnknownOutcome("The file was written, but verification failed. Inspect it before retrying.")
         except FileExistsError as exc:
             raise CodingError(_STALE) from exc
+        except OSError as exc:
+            raise ExecutionFailed("Could not apply the change. Check file access and workspace permissions.") from exc
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

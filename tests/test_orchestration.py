@@ -2,12 +2,14 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from conftest import approve
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
 from agents.web import agent
 from agents.web.schemas import WebAgentResponse
+from nova.automation import Windows
 from nova.chat import ChatSession
 from nova.models import ModelManager
 from nova.orchestrator import Orchestrator, route
@@ -342,12 +344,17 @@ def test_ordinary_sentences_avoid_automation(text):
     assert app.respond(text).result == "local reply"
 
 
-def test_configured_multiword_target_still_works():
-    app = runtime()
-    app.automation.folders["my work folder"] = "unused"
-    app.automation.request = Mock(return_value=(None, None))
-    app.respond("Open my work folder")
-    app.automation.request.assert_called_once()
+def test_configured_multiword_target_still_works(tmp_path):
+    settings = Settings(automation={"enabled": True, "folders": {"my work folder": str(tmp_path)}})
+    app = Orchestrator(ChatSession(ModelManager(settings)))
+    windows = Mock(spec=Windows)
+    windows.launch.return_value = "Folder launch requested."
+    app.automation.windows = windows
+    preview = app.respond("Open my work folder")
+    assert preview.needs_followup and str(tmp_path) in preview.result
+    windows.launch.assert_not_called()
+    assert approve(app).result == "Folder launch requested."
+    assert windows.launch.call_args.args[0].target == tmp_path
 
 
 @pytest.mark.parametrize("text", [

@@ -1,16 +1,29 @@
 """Route conversation and research while keeping external calls behind consent."""
 
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
+from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo, available_timezones
 
-from .automation import Automation, Command, PendingAction, automation_command
+from .authorization import (
+    APPROVAL_SECONDS,
+    Authorization,
+    Decision,
+    Operation,
+    Outcome,
+    Rejected,
+    Review,
+    Revision,
+)
+from .automation import Automation, Command, automation_command
 from .chat import ChatSession
-from .coding import CodeRequest, CodingError, PendingEdit, WorkspaceEditor
+from .coding import CodeRequest, WorkspaceEditor
 from .contracts import AgentResponse
 from .identity import question_key, stated_fact
 from .local_history import LocalHistory
@@ -25,7 +38,8 @@ HELP = """Chat normally, or ask a knowledge question to preview web research.
 /chat TEXT   Force local chat
 /web QUERY   Research online with configured permissions
 /draft QUERY | BRIEF   Research a topic and preview a sourced draft (brief optional)
-/confirm     Execute the pending action
+/confirm     Approve the action currently shown for review
+/deny        Reject the local action currently shown for review
 /code PATH[:START-END] | REQUEST   Preview a local file change
 /cancel      Discard the pending action
 /time  /date Show the local clock or date
@@ -256,11 +270,14 @@ def render_web(response: "WebAgentResponse", *, body: str | None = None) -> Agen
     )
 
 
-Pending = str | PendingAction | DraftRequest | DraftPreview | PendingEdit | None
+Pending = str | DraftRequest | DraftPreview | None
 
 
 class Orchestrator:
-    def __init__(self, session: ChatSession, *, progress: Callable[[str], None] | None = None):
+    def __init__(
+        self, session: ChatSession, *, progress: Callable[[str], None] | None = None,
+        config_revision: Callable[[], str] = lambda: "",
+    ):
         self.session = session
         self.pending: Pending = None
         self.editor = WorkspaceEditor(session.models.settings.coding_workspace)
@@ -268,6 +285,49 @@ class Orchestrator:
         self.automation = Automation(session.models.settings.automation)
         self.history_store = LocalHistory(session.models.settings)
         self.awaiting_city = False
+        self._config_revision = config_revision
+        self.authorization = Authorization(self._revision, audit=self._audit)
+
+    def _revision(self) -> Revision:
+        settings = self.session.models.settings
+        permissions = repr((
+            settings.automation.model_dump_json(), settings.profile_enabled, settings.coding_workspace,
+        ))
+        revision = f"{self.session.session_id}\n{settings.model_dump_json()}\n{self._config_revision()}"
+        return sha256(permissions.encode()).hexdigest(), sha256(revision.encode()).hexdigest()
+
+    def _audit(self, capability: str, action: str, outcome: Outcome) -> None:
+        if self.session.models.settings.activity_enabled:
+            self.history_store.record_outcome(capability, action, outcome)
+
+    def cancel(self) -> None:
+        self.pending = None
+        self.awaiting_city = False
+        self.authorization.cancel()
+
+    def close(self) -> None:
+        self.pending = None
+        self.authorization.close()
+
+    def decide_local(self, review: Review, decision: Decision) -> AgentResponse[str]:
+        """Trusted UI entry point. Conversation input must go through respond."""
+        result = self.authorization.decide(review, decision)
+        status: Literal["success", "partial", "error"] = "error"
+        if result.outcome in {"executed", "denied", "cancelled"}:
+            status = "success"
+        elif result.outcome == "partially completed" or (
+            result.outcome == "outcome unknown" and result.steps_completed
+        ):
+            status = "partial"
+        return AgentResponse[str](status=status, result=result.message, needs_followup=False)
+
+    def _review(self, operation: Operation, turn: int, revision: Revision) -> AgentResponse[str]:
+        review = self.authorization.prepare(turn, operation, revision)
+        return reply(
+            f"{review.preview.render()}\n\nWithin {APPROVAL_SECONDS} seconds, "
+            "type /confirm to approve, /deny to reject, or /cancel.",
+            followup=True,
+        )
 
     def _research(self, query: str, *, draft: DraftRequest | None = None) -> AgentResponse[str]:
         try:
@@ -314,37 +374,25 @@ class Orchestrator:
         numbers = {i: i for i in range(1, len(research.result.sources) + 1)}
         return render_web(research, body=remap_citations(body, numbers))
 
-    def _preview_edit(self, argument: str) -> AgentResponse[str]:
+    def _preview_edit(self, argument: str, turn: int) -> AgentResponse[str]:
         try:
+            revision = self._revision()
+            workspace = self.session.models.settings.coding_workspace
+            if self.editor.workspace != (Path(workspace) if workspace else None):
+                raise Rejected("The coding workspace setting changed. Restart Nova before editing.")
             request = CodeRequest.parse(argument)
-            edit = self.editor.propose(request, self.session.models.chat)
-            preview = edit.preview()
-        except (CodingError, ModelError) as exc:
+            operation = self.editor.prepare(request, self.session.models.chat, self.progress)
+            return self._review(operation, turn, revision)
+        except (Rejected, ModelError) as exc:
             return reply(str(exc), error=True)
         except UnicodeError:
             return reply("Coding mode requires valid UTF-8 text in the selected range.", error=True)
         except OSError:
             return reply("Could not access the coding workspace or file. Check the path and permissions.", error=True)
-        self.pending = edit
-        return reply(f"{preview}\n\nUse /confirm to apply this change, or /cancel.", followup=True)
-
-    def _apply_edit(self, edit: PendingEdit) -> AgentResponse[str]:
-        try:
-            result = reply(self.editor.apply(edit, self.progress))
-        except CodingError as exc:
-            result = reply(str(exc), error=True)
-        except OSError:
-            result = reply("Could not apply the file change. Check file access and workspace permissions.", error=True)
-        return self.history_store.record("coding", "create" if edit.original is None else "edit", result)
 
     def _confirm(self, pending: Pending) -> AgentResponse[str]:
         if pending is None:
             return reply("No pending query.", error=True)
-        if isinstance(pending, PendingAction):
-            result = self.automation.execute(pending)
-            return self.history_store.record("automation", pending.action, result)
-        if isinstance(pending, PendingEdit):
-            return self._apply_edit(pending)
         if isinstance(pending, DraftPreview):
             return pending.result.model_copy(update={"needs_followup": False})
         if isinstance(pending, DraftRequest):
@@ -353,10 +401,6 @@ class Orchestrator:
 
     @staticmethod
     def _cancel(pending: Pending) -> AgentResponse[str]:
-        if isinstance(pending, PendingAction):
-            return reply("Windows action cancelled.")
-        if isinstance(pending, PendingEdit):
-            return reply("File change cancelled.")
         if isinstance(pending, (DraftPreview, DraftRequest)):
             return reply("Draft workflow cancelled.")
         return reply("Query cancelled." if pending else "No pending query.")
@@ -458,6 +502,10 @@ class Orchestrator:
 
     def respond(self, text: str) -> AgentResponse[str]:
         plan = route(text, automation=self.automation)
+        if plan.action == "cancel" and self.authorization.pending is not None:
+            self.cancel()
+            return reply("Operation cancelled.")
+        turn = self.authorization.begin_turn()
         pending, self.pending = self.pending, None
         awaiting_city, self.awaiting_city = self.awaiting_city, False
         if awaiting_city and plan.action in {"chat", "classify", "preview"} and not text.strip().startswith("/"):
@@ -476,11 +524,23 @@ class Orchestrator:
         if plan.action == "invalid":
             return reply(plan.text, error=True)
         if plan.action == "code":
-            return self._preview_edit(plan.text)
+            return self._preview_edit(plan.text, turn)
         if plan.action == "activity":
             return self.history_store.activity(plan.text)
         if plan.action == "profile":
-            return self.history_store.profile(plan.text)
+            try:
+                if plan.text.partition(" ")[0].casefold() in {"set", "forget"}:
+                    revision = self._revision()
+                    if not self.session.models.settings.profile_enabled:
+                        raise Rejected("Enable profile_enabled in config/config.yaml to use the profile.")
+                    operation = self.history_store.prepare_profile(plan.text)
+                    if operation is not None:
+                        return self._review(operation, turn, revision)
+                return self.history_store.profile(plan.text)
+            except (ValueError, Rejected) as exc:
+                return reply(str(exc), error=True)
+            except (OSError, sqlite3.Error):
+                return reply("Could not access the local profile.", error=True)
         if plan.action == "help":
             return reply(HELP)
         if plan.action == "reset":
@@ -498,10 +558,21 @@ class Orchestrator:
             if name in self.automation.routines:
                 plan = Plan("automation", command=Command("routine", name))
         if plan.command is not None:
-            result, self.pending = self.automation.request(plan.command)
-            if self.pending is None:
+            try:
+                if plan.command.action in {"battery", "disk"}:
+                    result, _ = self.automation.request(plan.command)
+                    return self.history_store.record("automation", plan.command.action, result)
+                revision = self._revision()
+                if self.session.models.settings.automation != self.automation.settings:
+                    raise Rejected("The automation settings changed. Restart Nova before running Windows actions.")
+                result, operation = self.automation.request(plan.command)
+                if operation is not None:
+                    return self._review(operation, turn, revision)
                 return self.history_store.record("automation", plan.command.action, result)
-            return result
+            except Rejected as exc:
+                return reply(str(exc), error=True)
+            except OSError:
+                return reply("Could not verify the Windows action. Check the target and try again.", error=True)
         if plan.action in {"chat", "classify"}:
             return self._conversation(plan)
         return self._web(plan)

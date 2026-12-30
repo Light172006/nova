@@ -66,13 +66,14 @@ def coding_case(chat, case, workspace):
             preview = edit.preview()
             if "reject" in case:
                 return {"outcome": "unexpected preview"}
-            editor.apply(edit, lambda _: None)
         except CodingError as exc:
             if ("reject" in case and case["reject"] in str(exc)
                     and path.read_bytes() == case["before"].encode("utf-8")):
                 return {"outcome": "correct", "reason": str(exc)}
             return {"outcome": "edit rejected", "reason": str(exc)}
-        result = path.read_text(encoding="utf-8")
+        original = path.read_bytes()
+        result = (original[:edit.offset] + edit.after
+                  + original[edit.offset + len(edit.before):]).decode("utf-8")
         try:
             correct = _syntax(path, result) == _syntax(path, case["expected"])
         except (SyntaxError, SourceFormatError):
