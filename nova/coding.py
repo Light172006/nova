@@ -23,6 +23,7 @@ from .authorization import (
     require_permit,
 )
 from .contracts import ChatModel, Message
+from .local_paths import require_local_path
 from .source_format import (
     SourceFormatError,
     check_new_source,
@@ -162,6 +163,7 @@ class WorkspaceEditor:
             raise CodingError("Coding mode is disabled. Set coding_workspace in your config.")
         if not self.workspace.is_absolute():
             raise CodingError("Set coding_workspace to an absolute directory path.")
+        require_local_path(self.workspace)
         root = self.workspace.resolve(strict=True)
         if not root.is_dir():
             raise CodingError("The configured coding workspace must be a directory.")

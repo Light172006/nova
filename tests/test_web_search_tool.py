@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("reviewed_tools")
+
 from agents.web.tools import search as web_tools
 from agents.web.tools import (
     TavilyInvalidAPIKeyError,
@@ -22,7 +24,7 @@ class _FakeTavilyClient:
     next_response: dict[str, Any] = {"results": []}
     next_exception: Exception | None = None
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, **kwargs) -> None:
         self.api_key = api_key
 
     def search(self, **kwargs: Any) -> dict[str, Any]:

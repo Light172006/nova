@@ -1,9 +1,10 @@
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
 from agents.web import agent
 from agents.web.schemas import WebAgentResponse
+from nova.authorization import Decision
 from nova.chat import ChatSession
 from nova.models import ModelError, ModelManager
 from nova.orchestrator import Orchestrator
@@ -25,7 +26,7 @@ def workflow(monkeypatch):
         },
     }))
     monkeypatch.setattr(agent, "run_web_agent", research)
-    return Orchestrator(ChatSession(models)), research
+    return Orchestrator(ChatSession(models), review_disclosure=lambda _: Decision.APPROVE), research
 
 
 def test_draft_isolated_and_approved_exactly_once(workflow):
@@ -36,14 +37,8 @@ def test_draft_isolated_and_approved_exactly_once(workflow):
     models.chat.generate.reset_mock()
     app.session.memory = Mock()
 
-    preview = app.respond("/draft new transit timetable | memo for a private team")
-    assert preview.needs_followup and "new transit timetable" in preview.result
-    assert "private team" not in preview.result
-    research.assert_not_called()
-    models.chat.generate.assert_not_called()
-
-    draft = app.respond("/confirm")
-    research.assert_called_once_with("new transit timetable", models=models)
+    draft = app.respond("/draft new transit timetable | memo for a private team")
+    research.assert_called_once_with("new transit timetable", models=models, outbound=ANY)
     prompt = models.chat.generate.call_args.args[0][-1]["content"]
     assert "private team" in prompt and "provisional timetable" in prompt
     assert "unrelated private history" not in prompt
@@ -63,9 +58,9 @@ def test_draft_isolated_and_approved_exactly_once(workflow):
 @pytest.mark.parametrize("after_research", [False, True])
 def test_draft_pending_state_expires(workflow, interruption, after_research):
     app, research = workflow
-    app.respond("/draft timetable")
-    if after_research:
-        assert app.respond("/confirm").needs_followup
+    if not after_research:
+        app._review_disclosure = None
+    assert app.respond("/draft timetable").needs_followup == after_research
     app.respond(interruption)
     assert app.respond("/confirm").status == "error"
     assert research.call_count == int(after_research)
@@ -94,8 +89,7 @@ def test_failed_or_unsourced_research_stops_before_drafting(workflow, status):
     research.return_value = WebAgentResponse.model_validate({
         "status": status, "needs_followup": True, "result": {"summary": "No usable findings."},
     })
-    app.respond("/draft timetable")
-    assert app.respond("/confirm").status == "error"
+    assert app.respond("/draft timetable").status == "error"
     assert app.respond("/confirm").status == "error"
     app.session.models.chat.generate.assert_not_called()
 
@@ -108,8 +102,7 @@ def test_ollama_failure_leaves_no_draft_to_approve(workflow, error):
         generate.side_effect = ModelError("Ollama unavailable.")
     else:
         generate.return_value = "  "
-    app.respond("/draft timetable")
-    assert app.respond("/confirm").status == "error"
+    assert app.respond("/draft timetable").status == "error"
     assert app.respond("/confirm").status == "error"
 
 
@@ -135,8 +128,7 @@ def test_citations_track_filtered_sources_in_research_and_draft(workflow):
     assert "Removed [1]" not in findings and "Kept [1]. Also kept [1]." in findings
     assert "Second [1]. Third [2]." in findings and "See [2]." in findings
     app.session.models.chat.generate.return_value = "From the third source [2]. Unknown [9]."
-    app.respond("/draft evidence")
-    preview = app.respond("/confirm")
+    preview = app.respond("/draft evidence")
     assert "Kept [1]" in app.session.models.chat.generate.call_args.args[0][1]["content"]
     assert "[9]" not in preview.result and "[2] Third" in preview.result
     assert "From the third source [2]" in app.respond("/confirm").result

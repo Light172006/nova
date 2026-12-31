@@ -7,23 +7,20 @@ from typing import Any
 import httpx
 import pytest
 
+from nova import outbound
+from nova.authorization import Rejected
+
 from agents.web.tools import (
     lookup_wikipedia,
     wikipedia_lookup,
 )
-from agents.web.tools._common import _DEFAULT_FETCH_HEADERS
 
 
-def _patch_httpx_client(
-    monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
-) -> None:
-    """Make httpx.Client(...) inside wikipedia_lookup use the given MockTransport."""
-    real_client_cls = httpx.Client
-    monkeypatch.setattr(
-        httpx,
-        "Client",
-        lambda *args, **kwargs: real_client_cls(transport=transport),
-    )
+pytestmark = pytest.mark.usefixtures("reviewed_tools")
+
+
+def _patch_httpx_client(monkeypatch, transport):
+    monkeypatch.setattr(outbound, "_http_transport", lambda: transport)
 
 
 def _wiki_page_payload(
@@ -57,7 +54,7 @@ def test_happy_path_request_shape_and_output(monkeypatch: pytest.MonkeyPatch) ->
 
     assert len(seen_requests) == 1
     req = seen_requests[0]
-    assert req.headers["user-agent"] == _DEFAULT_FETCH_HEADERS["User-Agent"]
+    assert req.headers["user-agent"] == "NovaBot/0.1 (personal assistant; read-only)"
     assert req.url.params["generator"] == "search"
     assert req.url.params["exintro"] == "1"
     assert req.url.params["explaintext"] == "1"
@@ -85,8 +82,8 @@ def test_missing_pages_or_empty_extract_returns_not_found(
     transport = httpx.MockTransport(lambda req: httpx.Response(200, json=payload))
     _patch_httpx_client(monkeypatch, transport)
 
-    with httpx.Client(transport=transport) as client:
-        assert lookup_wikipedia("Missing Topic", client=client) is None
+    _patch_httpx_client(monkeypatch, transport)
+    assert lookup_wikipedia("Missing Topic") is None
 
     output = wikipedia_lookup.invoke({"topic": "Missing Topic"})
     assert (
@@ -124,8 +121,8 @@ def test_long_summary_trimmed_on_word_boundary_and_multiline_title_normalized(
         )
     )
 
-    with httpx.Client(transport=transport) as client:
-        data = lookup_wikipedia("Long Topic", max_chars=120, client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    data = lookup_wikipedia("Long Topic", max_chars=120)
 
     assert data is not None
     assert data["title"] == "First Line Title"
@@ -167,9 +164,9 @@ def test_timeout_returns_wiki_error_without_raw_message(
 
     _patch_httpx_client(monkeypatch, httpx.MockTransport(_timeout))
 
-    output = wikipedia_lookup.invoke({"topic": "Python"})
-    assert output == "WIKI_ERROR: ReadTimeout"
-    assert "secret internal socket details" not in output
+    with pytest.raises(Rejected, match="outcome unknown") as failure:
+        wikipedia_lookup.invoke({"topic": "Python"})
+    assert "secret internal socket details" not in str(failure.value)
 
 
 def test_invalid_json_returns_wiki_error(monkeypatch: pytest.MonkeyPatch) -> None:

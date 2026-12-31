@@ -17,6 +17,7 @@ import chromadb
 from chromadb.config import Settings as ChromaSettings
 
 from nova.identity import stated_fact
+from nova.local_paths import require_local_path
 from nova.ollama import embed
 from nova.recall import Statement, statements_in
 from nova.settings import ROOT
@@ -57,6 +58,7 @@ class ConversationalMemory:
         collection_name: str = DEFAULT_COLLECTION_NAME,
     ) -> None:
         self.persist_dir = Path(persist_dir)
+        require_local_path(self.persist_dir.absolute())
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         self._client = chromadb.PersistentClient(

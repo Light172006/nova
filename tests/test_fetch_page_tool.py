@@ -9,9 +9,11 @@ from typing import Any
 import httpx
 import pytest
 
+from nova import outbound
+from nova.authorization import Rejected
+
 from agents.web.tools import (
     EmptyExtractionError,
-    HostResolutionError,
     UnsafeURLError,
     fetch_page,
     fetch_page_text,
@@ -37,16 +39,11 @@ def _mock_public_dns(monkeypatch: pytest.MonkeyPatch, ip: str = "93.184.216.34")
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
 
 
-def _patch_httpx_client(
-    monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
-) -> None:
-    """Make httpx.Client(...) inside fetch_page use the given MockTransport."""
-    real_client_cls = httpx.Client
-    monkeypatch.setattr(
-        httpx,
-        "Client",
-        lambda *args, **kwargs: real_client_cls(transport=transport),
-    )
+pytestmark = pytest.mark.usefixtures("reviewed_tools")
+
+
+def _patch_httpx_client(monkeypatch, transport):
+    monkeypatch.setattr(outbound, "_http_transport", lambda: transport)
 
 
 def _make_html(body_content: str, title: str = "Sample Article") -> str:
@@ -79,8 +76,8 @@ def test_happy_path_extracts_article_and_title_without_boilerplate(
         )
     )
 
-    with httpx.Client(transport=transport) as client:
-        data = fetch_page_text("https://example.com/article", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    data = fetch_page_text("https://example.com/article")
 
     assert data["url"] == "https://example.com/article"
     assert data["title"] == "Quantum Advances"
@@ -127,8 +124,8 @@ def test_truncates_long_text_on_word_boundary(
         )
     )
 
-    with httpx.Client(transport=transport) as client:
-        data = fetch_page_text("https://example.com/plain.txt", max_chars=300, client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    data = fetch_page_text("https://example.com/plain.txt", max_chars=300)
 
     text = str(data["text"])
     assert data["truncated"] is True
@@ -172,12 +169,9 @@ def test_hostname_resolving_to_private_ip_is_blocked_without_leaking_ip(
 ) -> None:
     _mock_public_dns(monkeypatch, ip="10.0.0.5")
 
-    with pytest.raises(UnsafeURLError):
+    with pytest.raises(Rejected, match="blocked network address") as blocked:
         fetch_page_text("https://internal.corp.example/secret")
-
-    output = fetch_page.invoke({"url": "https://internal.corp.example/secret"})
-    assert output.startswith("FETCH_BLOCKED:")
-    assert "10.0.0.5" not in output
+    assert "10.0.0.5" not in str(blocked.value)
 
 
 def test_redirect_to_localhost_is_blocked_on_second_hop(
@@ -194,11 +188,11 @@ def test_redirect_to_localhost_is_blocked_on_second_hop(
         )
 
     transport = httpx.MockTransport(_handler)
-    with httpx.Client(transport=transport) as client:
-        with pytest.raises(UnsafeURLError):
-            fetch_page_text("https://example.com/start", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    with pytest.raises(UnsafeURLError):
+        fetch_page_text("https://example.com/start")
 
-    assert requested_urls == ["https://example.com/start"]
+    assert requested_urls == ["https://93.184.216.34/start"]
 
 
 def test_more_than_three_redirects_is_rejected(
@@ -216,9 +210,9 @@ def test_more_than_three_redirects_is_rejected(
     transport = httpx.MockTransport(_handler)
     _patch_httpx_client(monkeypatch, transport)
 
-    with httpx.Client(transport=transport) as client:
-        with pytest.raises(httpx.TooManyRedirects):
-            fetch_page_text("https://example.com/0", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    with pytest.raises(httpx.TooManyRedirects):
+        fetch_page_text("https://example.com/0")
 
     output = fetch_page.invoke({"url": "https://example.com/0"})
     assert output.startswith("FETCH_ERROR:")
@@ -237,9 +231,9 @@ def test_pdf_content_type_produces_fetch_unsupported(
     )
     _patch_httpx_client(monkeypatch, transport)
 
-    with httpx.Client(transport=transport) as client:
-        with pytest.raises(ValueError, match="Unsupported content type"):
-            fetch_page_text("https://example.com/doc.pdf", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    with pytest.raises(ValueError, match="not a supported webpage"):
+        fetch_page_text("https://example.com/doc.pdf")
 
     output = fetch_page.invoke({"url": "https://example.com/doc.pdf"})
     assert output.startswith("FETCH_UNSUPPORTED:")
@@ -258,9 +252,9 @@ def test_near_empty_html_produces_fetch_empty(
     )
     _patch_httpx_client(monkeypatch, transport)
 
-    with httpx.Client(transport=transport) as client:
-        with pytest.raises(EmptyExtractionError):
-            fetch_page_text("https://example.com/spa", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    with pytest.raises(EmptyExtractionError):
+        fetch_page_text("https://example.com/spa")
 
     output = fetch_page.invoke({"url": "https://example.com/spa"})
     assert output.startswith("FETCH_EMPTY:")
@@ -292,9 +286,8 @@ def test_timeout_returns_fetch_error_instead_of_raising(
     transport = httpx.MockTransport(_timeout_handler)
     _patch_httpx_client(monkeypatch, transport)
 
-    output = fetch_page.invoke({"url": "https://example.com/slow"})
-    assert output.startswith("FETCH_ERROR:")
-    assert "ReadTimeout" in output
+    with pytest.raises(Rejected, match="outcome unknown"):
+        fetch_page.invoke({"url": "https://example.com/slow"})
 
 
 def test_response_larger_than_byte_cap_is_cut_off_without_reading_all(
@@ -320,8 +313,8 @@ def test_response_larger_than_byte_cap_is_cut_off_without_reading_all(
         )
     )
 
-    with httpx.Client(transport=transport) as client:
-        data = fetch_page_text("https://example.com/huge.txt", max_chars=500, client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    data = fetch_page_text("https://example.com/huge.txt", max_chars=500)
 
     assert data["truncated"] is True
     assert chunks_yielded < 64
@@ -374,8 +367,8 @@ def test_cgnat_and_non_global_ips_are_blocked_while_public_ip_allowed(
         validate_public_url("http://100.64.0.1/router")
 
     _mock_public_dns(monkeypatch, ip="100.100.100.100")
-    with pytest.raises(UnsafeURLError):
-        validate_public_url("https://cgnat.example/resource")
+    with pytest.raises(Rejected, match="blocked network address"):
+        fetch_page_text("https://cgnat.example/resource")
 
 
 def test_dns_failure_raises_host_resolution_error_and_returns_fetch_error(
@@ -386,12 +379,8 @@ def test_dns_failure_raises_host_resolution_error_and_returns_fetch_error(
 
     monkeypatch.setattr(socket, "getaddrinfo", _failing_dns)
 
-    with pytest.raises(HostResolutionError):
+    with pytest.raises(Rejected, match="Could not resolve the reviewed website"):
         fetch_page_text("https://nonexistent.invalid/page")
-
-    output = fetch_page.invoke({"url": "https://nonexistent.invalid/page"})
-    assert output == "FETCH_ERROR: could not resolve hostname"
-    assert not output.startswith("FETCH_BLOCKED:")
 
 
 def test_http_error_without_reason_phrase_omits_empty_parens(
@@ -432,8 +421,8 @@ def test_latin1_html_meta_charset_preserves_accented_characters(
         )
     )
 
-    with httpx.Client(transport=transport) as client:
-        data = fetch_page_text("https://example.com/cafe", client=client)
+    _patch_httpx_client(monkeypatch, transport)
+    data = fetch_page_text("https://example.com/cafe")
 
     assert "café" in str(data["text"]).lower()
     assert "\ufffd" not in str(data["text"])

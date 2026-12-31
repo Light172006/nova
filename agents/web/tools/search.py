@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 
+import httpx
 import requests
-from langchain_core.tools import tool
 
-from ._common import _truncate_on_word_boundary
+from nova.outbound import TAVILY, provider_request, send
+
+from ._common import _truncate_on_word_boundary, tool
 
 try:
     from tavily import TavilyClient
@@ -22,25 +24,42 @@ try:
 except ImportError:  # Allows importing/monkeypatching before tavily-python is installed
     TavilyClient = None  # type: ignore[assignment]
 
-    class TavilyInvalidAPIKeyError(Exception):
+    class TavilyInvalidAPIKeyError(Exception):  # type: ignore[no-redef]
         pass
 
-    class TavilyMissingAPIKeyError(Exception):
+    class TavilyMissingAPIKeyError(Exception):  # type: ignore[no-redef]
         pass
 
-    class TavilyBadRequestError(Exception):
+    class TavilyBadRequestError(Exception):  # type: ignore[no-redef]
         pass
 
-    class TavilyForbiddenError(Exception):
+    class TavilyForbiddenError(Exception):  # type: ignore[no-redef]
         pass
 
-    class TavilyUsageLimitExceededError(Exception):
+    class TavilyUsageLimitExceededError(Exception):  # type: ignore[no-redef]
         pass
 
-    class TavilyTimeoutError(Exception):
+    class TavilyTimeoutError(Exception):  # type: ignore[no-redef]
         pass
 
 _ALLOWED_TOPICS = frozenset({"general", "news"})
+
+
+class _TavilySession(requests.Session):
+    """Use the SDK's session hook with the same guarded transport as other providers."""
+
+    def send(self, request, **kwargs):
+        content = request.body
+        if isinstance(content, str):
+            content = content.encode("utf-8")
+        response = send(httpx.Request(request.method, request.url, content=content), "tavily")
+        adapted = requests.Response()
+        adapted.status_code = response.status_code
+        adapted.url = str(response.url)
+        adapted.headers.update(response.headers)
+        adapted.raw = response
+        adapted._content = response.content
+        return adapted
 
 
 def search_web(
@@ -66,15 +85,17 @@ def search_web(
             "tavily-python is not installed. Run `pip install tavily-python`."
         )
 
-    client = TavilyClient(api_key=api_key)
-    response = client.search(
-        query=clean_query,
-        search_depth="basic",
-        topic=clean_topic,
-        max_results=clamped_max,
-        include_answer=False,
-        timeout=10.0,
-    )
+    with provider_request("tavily", "Search the public web"), _TavilySession() as session:
+        session.trust_env = False
+        client = TavilyClient(api_key=api_key, session=session, api_base_url=TAVILY)
+        response = client.search(
+            query=clean_query,
+            search_depth="basic",
+            topic=clean_topic,
+            max_results=clamped_max,
+            include_answer=False,
+            timeout=10.0,
+        )
 
     results: list[dict[str, str]] = []
     for item in response.get("results") or []:

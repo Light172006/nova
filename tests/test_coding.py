@@ -1,13 +1,14 @@
 import json
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from conftest import approve
 
 from nova import __main__ as cli
 from nova import coding
+from nova.authorization import Decision
 from nova.chat import ChatSession
 from nova.models import ModelManager
 from nova.orchestrator import Orchestrator
@@ -201,13 +202,15 @@ def test_web_preview_replaces_pending_edit(tmp_path, workflow, monkeypatch):
     )
     preview = app.respond("/code new.txt | create a note")
     assert preview.needs_followup
+    edit = app.authorization.pending
     research = Mock(return_value=preview)
+    monkeypatch.setattr(app, "_review_disclosure", lambda _: Decision.APPROVE)
     monkeypatch.setattr(app, "_research", research)
 
     assert app.respond("Search the web for Python release notes").needs_followup
-    approve(app)
+    assert app.decide_local(edit, Decision.APPROVE).status == "error"
 
-    research.assert_called_once_with("Python release notes")
+    research.assert_called_once_with("Python release notes", ANY)
     assert not (tmp_path / "new.txt").exists()
     progress.assert_not_called()
 

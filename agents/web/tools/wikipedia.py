@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import httpx
-from langchain_core.tools import tool
 
-from ._common import _DEFAULT_FETCH_HEADERS, _truncate_on_word_boundary
+from nova.outbound import WIKIPEDIA, provider_request, send
 
-_WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php"
+from ._common import _truncate_on_word_boundary, tool
+
 # Host is a fixed Wikimedia constant, so SSRF validation is unnecessary.
 _WIKIPEDIA_BASE_PARAMS: dict[str, str | int] = {
     "action": "query",
@@ -28,7 +28,6 @@ _WIKIPEDIA_BASE_PARAMS: dict[str, str | int] = {
 def lookup_wikipedia(
     topic: str,
     max_chars: int = 2000,
-    client: httpx.Client | None = None,
 ) -> dict[str, str | bool] | None:
     """Fetch a single Wikipedia intro summary, URL, and disambiguation flag."""
     clean_topic = " ".join(topic.split()) if isinstance(topic, str) else ""
@@ -36,19 +35,10 @@ def lookup_wikipedia(
         raise ValueError("Topic must not be empty.")
 
     params = {**_WIKIPEDIA_BASE_PARAMS, "gsrsearch": clean_topic, "exchars": max_chars}
-    owns_client = client is None
-    active_client = client or httpx.Client(timeout=10.0, headers=_DEFAULT_FETCH_HEADERS)
-    try:
-        response = active_client.get(
-            _WIKIPEDIA_API_URL,
-            params=params,
-            headers=_DEFAULT_FETCH_HEADERS,
-        )
+    with provider_request("wikipedia", "Look up a topic on Wikipedia"):
+        response = send(httpx.Request("GET", WIKIPEDIA, params=params), "wikipedia")
         response.raise_for_status()
         payload = response.json()
-    finally:
-        if owns_client:
-            active_client.close()
 
     pages = (payload.get("query") or {}).get("pages") or []
     if not pages:

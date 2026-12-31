@@ -228,18 +228,19 @@ def test_owned_stream_close_releases_response_and_client(monkeypatch):
 
 
 @pytest.mark.parametrize("command, transcript", [("/listen", ""), ("record", "/confirm")])
-def test_record_attempt_expires_previous_approval(monkeypatch, capsys, command, transcript):
-    from nova.orchestrator import Orchestrator
-
-    research = Mock(return_value=reply("Unexpected dispatch"))
-    monkeypatch.setattr(Orchestrator, "_research", research)
+def test_record_attempt_expires_previous_approval(monkeypatch, capsys, command, transcript, provider_wire):
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-interruption-test-key")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    attempts = provider_wire(lambda _: pytest.fail("recording approved an outbound request"))
     monkeypatch.setattr(cli, "load_settings", lambda _: Settings(allow_cloud=True, allow_web=True))
     monkeypatch.setattr(cli.VoiceIO, "listen", lambda self: transcript)
     monkeypatch.setattr(sys, "argv", ["nova", "--text"])
     monkeypatch.setattr("builtins.input", Mock(side_effect=["latest news", command, "/confirm", "/exit"]))
     cli.main()
-    research.assert_not_called()
-    assert "No pending" in capsys.readouterr().out
+    assert not attempts
+    output = capsys.readouterr().out
+    assert "Provider = Gemini" in output and "No pending" in output
 
 
 def test_startup_distinguishes_independent_stores(monkeypatch, capsys):
@@ -305,7 +306,7 @@ def test_voice_does_not_narrate_source_or_long_drafts(monkeypatch, capsys, kind,
     monkeypatch.setattr(cli, "VoiceIO", lambda _: voice)
     monkeypatch.setattr(sys, "argv", ["nova", "--voice"])
     monkeypatch.setattr(Orchestrator, "_research", Mock(return_value=reply("PRIVATE_DRAFT " * 80)))
-    inputs = ["/code app.py | write a sample"] if kind == "edit" else ["/draft sample", "/confirm"]
+    inputs = ["/code app.py | write a sample"] if kind == "edit" else ["/draft sample"]
     if kind == "approved":
         inputs.append("/confirm")
     monkeypatch.setattr("builtins.input", Mock(side_effect=[*inputs, "/exit"]))

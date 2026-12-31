@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .authorization import Rejected, _Permit, require_permit
+from .local_paths import require_local_path
 
 PAGE_SIZE = 10
 
@@ -43,6 +44,10 @@ class Journal:
 
     @contextmanager
     def _connection(self):
+        try:
+            require_local_path(self.path.absolute())
+        except Rejected as exc:
+            raise OSError(str(exc)) from None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db:
             db.row_factory = sqlite3.Row
