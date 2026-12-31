@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from conftest import approve
@@ -9,18 +9,20 @@ from langchain_core.tools import tool
 
 from agents.web import agent
 from agents.web.schemas import WebAgentResponse
+from nova.authorization import Decision
 from nova.automation import Windows
 from nova.chat import ChatSession
+from nova.contracts import AgentResponse
 from nova.models import ModelManager
 from nova.orchestrator import Orchestrator, route
 from nova.settings import Settings
 
 
-def runtime(web=True, cloud=True):
+def runtime(web=True, cloud=True, review=lambda _: Decision.APPROVE):
     manager = ModelManager(Settings(allow_cloud=cloud, allow_web=web))
     manager.chat = Mock()
     manager.chat.generate.return_value = "local reply"
-    return Orchestrator(ChatSession(manager))
+    return Orchestrator(ChatSession(manager), review_disclosure=review)
 
 
 @pytest.mark.parametrize(
@@ -57,9 +59,9 @@ def test_no_permission_no_network_or_local_inference(web, cloud):
 
 @pytest.mark.parametrize("other", ["/cancel", "/reset", "/help", "hello", "/time"])
 def test_only_next_input_can_confirm(other):
-    app = runtime()
+    app = runtime(review=None)
     app._research = Mock()
-    assert "pandas" in app.respond("Search the web for pandas").result
+    assert "interactive terminal" in app.respond("Search the web for pandas").result
     app.respond(other)
     assert app.respond("/confirm").status == "error"
     app._research.assert_not_called()
@@ -91,10 +93,8 @@ def test_web_isolation_and_citations(monkeypatch):
         )
     )
     monkeypatch.setattr(agent, "run_web_agent", research)
-    assert app.respond("latest headlines").needs_followup
-    research.assert_not_called()
-    answer = app.respond("/confirm")
-    research.assert_called_once_with("latest headlines", models=app.session.models)
+    answer = app.respond("latest headlines")
+    research.assert_called_once_with("latest headlines", models=app.session.models, outbound=ANY)
     assert answer.status == "partial" and answer.needs_followup
     for item in (
         "Summary",
@@ -176,8 +176,7 @@ def test_integrated_success_with_real_agent_and_local_tool(monkeypatch):
     app.session.models.web = ScriptedModel(
         responses=[calls("web_search", 1), AIMessage(content=json.dumps(payload))]
     )
-    assert app.respond("whats the new on worlcup?").needs_followup
-    answer = app.respond("/confirm")
+    answer = app.respond("whats the new on worlcup?")
     app.session.models.chat.generate.assert_not_called()
     assert answer.status == "success" and "https://example.org/page" in answer.result
 
@@ -226,11 +225,9 @@ def test_city_time_followup_and_direct_request():
 
 def test_unknown_city_uses_confirmed_web_fallback():
     app = runtime()
-    app._research = Mock()
-    assert app.respond("what time is it in an unknown city?").needs_followup
-    app._research.assert_not_called()
-    app.respond("/confirm")
-    app._research.assert_called_once_with("What is the current local time in an unknown city?")
+    app._research = Mock(return_value=AgentResponse[str](status="success", result="Research", needs_followup=False))
+    app.respond("what time is it in an unknown city?")
+    app._research.assert_called_once_with("What is the current local time in an unknown city?", ANY)
     app.session.models.chat.generate.assert_not_called()
 
 
@@ -250,14 +247,10 @@ def test_unknown_city_uses_confirmed_web_fallback():
 )
 def test_public_running_totals_preview_web_and_preserve_exact_question(question):
     app = runtime()
-    app._research = Mock(return_value=Mock())
-    preview = app.respond(question)
-    assert preview.needs_followup
-    assert question in preview.result
-    app._research.assert_not_called()
+    app._research = Mock(return_value=AgentResponse[str](status="success", result="Research", needs_followup=False))
+    app.respond(question)
     app.session.models.chat.generate.assert_not_called()
-    app.respond("/confirm")
-    app._research.assert_called_once_with(question)
+    app._research.assert_called_once_with(question, ANY)
 
 
 @pytest.mark.parametrize("question,local", [
@@ -270,12 +263,13 @@ def test_public_running_totals_preview_web_and_preserve_exact_question(question)
 def test_ambiguous_input_uses_only_the_intent_label(question, local):
     app = runtime()
     app.session.models.chat.is_conversational.return_value = local
+    app._research = Mock(return_value=AgentResponse[str](status="success", result="Research", needs_followup=False))
     answer = app.respond(question)
     app.session.models.chat.is_conversational.assert_called_once_with(question)
     if local:
         assert answer.result == "local reply"
     else:
-        assert answer.needs_followup and app.pending == question
+        app._research.assert_called_once_with(question, ANY)
         app.session.models.chat.generate.assert_not_called()
 
 
@@ -283,7 +277,9 @@ def test_classifier_failure_previews_instead_of_guessing():
     from nova.models import ModelError
     app = runtime()
     app.session.models.chat.is_conversational.side_effect = ModelError("unavailable")
-    assert app.respond("explain gravity").needs_followup
+    app._research = Mock(return_value=AgentResponse[str](status="success", result="Research", needs_followup=False))
+    app.respond("explain gravity")
+    app._research.assert_called_once_with("explain gravity", ANY)
     app.session.models.chat.generate.assert_not_called()
 
 
@@ -374,6 +370,7 @@ def test_personal_incident_stays_local_with_web_enabled(text):
 
 def test_incident_lookup_still_previews_research():
     app = runtime()
-    answer = app.respond("What is the latest news about the close call at the airport?")
-    assert answer.needs_followup
-    assert app.pending is not None
+    app._research = Mock(return_value=AgentResponse[str](status="success", result="Research", needs_followup=False))
+    question = "What is the latest news about the close call at the airport?"
+    app.respond(question)
+    app._research.assert_called_once_with(question, ANY)

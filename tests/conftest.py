@@ -1,7 +1,48 @@
+import os
+from pathlib import Path
+
 import httpx
 import pytest
+from offline import sitecustomize
 
-from nova.authorization import Decision
+from nova import outbound
+from nova.authorization import Authorization, Decision
+from nova.settings import Settings
+
+sitecustomize.install()
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (
+    str(Path(__file__).with_name("offline")), os.environ.get("PYTHONPATH"),
+)))
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["ANONYMIZED_TELEMETRY"] = "false"
+
+
+@pytest.fixture
+def reviewed_tools():
+    """Independent synthetic session for tests that call a tool directly."""
+    authorization = Authorization(lambda: ("permissions", "settings"))
+    settings = Settings(allow_web=True, allow_cloud=True)
+    flow = outbound.Outbound(
+        authorization, authorization.begin_turn(), ("permissions", "settings"),
+        lambda: settings, lambda _: Decision.APPROVE,
+    )
+    with flow.activate():
+        yield
+    authorization.close()
+
+
+@pytest.fixture
+def provider_wire(monkeypatch):
+    attempts = []
+
+    def install(handler):
+        def record(request):
+            attempts.append(request)
+            return handler(request)
+        monkeypatch.setattr(outbound, "_http_transport", lambda: httpx.MockTransport(record))
+        return attempts
+
+    return install
 
 
 def approve(app):

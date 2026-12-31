@@ -2,8 +2,24 @@
 
 from __future__ import annotations
 
+from langchain_core.tools import StructuredTool
+from langsmith import tracing_context
+
 _MAX_SNIPPET_CHARS = 500
-_DEFAULT_FETCH_HEADERS = {"User-Agent": "NovaBot/0.1 (personal assistant; read-only)"}
+
+
+class _LocalTool(StructuredTool):
+    def run(self, *args, **kwargs):
+        with tracing_context(enabled=False):
+            return super().run(*args, **kwargs)
+
+    async def arun(self, *args, **kwargs):
+        with tracing_context(enabled=False):
+            return await super().arun(*args, **kwargs)
+
+
+def tool(function):
+    return _LocalTool.from_function(function)
 
 
 def _truncate_on_word_boundary(text: str, max_chars: int = _MAX_SNIPPET_CHARS) -> str:

@@ -28,6 +28,7 @@ from .contracts import AgentResponse
 from .identity import question_key, stated_fact
 from .local_history import LocalHistory
 from .models import ModelError
+from .outbound import Outbound, ReviewDisclosure
 from .recall import clear_history_question
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ HELP = """Chat normally, or ask a knowledge question to preview web research.
 /web QUERY   Research online with configured permissions
 /draft QUERY | BRIEF   Research a topic and preview a sourced draft (brief optional)
 /confirm     Approve the action currently shown for review
-/deny        Reject the local action currently shown for review
+/deny        Reject the operation currently shown for review
 /code PATH[:START-END] | REQUEST   Preview a local file change
 /cancel      Discard the pending action
 /time  /date Show the local clock or date
@@ -138,7 +139,6 @@ class Plan:
         "classify",
         "web",
         "draft_preview",
-        "draft_research",
         "code",
         "preview",
         "time",
@@ -270,13 +270,14 @@ def render_web(response: "WebAgentResponse", *, body: str | None = None) -> Agen
     )
 
 
-Pending = str | DraftRequest | DraftPreview | None
+Pending = DraftPreview | None
 
 
 class Orchestrator:
     def __init__(
         self, session: ChatSession, *, progress: Callable[[str], None] | None = None,
         config_revision: Callable[[], str] = lambda: "",
+        review_disclosure: ReviewDisclosure | None = None,
     ):
         self.session = session
         self.pending: Pending = None
@@ -286,12 +287,14 @@ class Orchestrator:
         self.history_store = LocalHistory(session.models.settings)
         self.awaiting_city = False
         self._config_revision = config_revision
+        self._review_disclosure = review_disclosure
         self.authorization = Authorization(self._revision, audit=self._audit)
 
     def _revision(self) -> Revision:
         settings = self.session.models.settings
         permissions = repr((
             settings.automation.model_dump_json(), settings.profile_enabled, settings.coding_workspace,
+            settings.allow_web, settings.allow_cloud,
         ))
         revision = f"{self.session.session_id}\n{settings.model_dump_json()}\n{self._config_revision()}"
         return sha256(permissions.encode()).hexdigest(), sha256(revision.encode()).hexdigest()
@@ -329,14 +332,16 @@ class Orchestrator:
             followup=True,
         )
 
-    def _research(self, query: str, *, draft: DraftRequest | None = None) -> AgentResponse[str]:
+    def _research(
+        self, query: str, outbound: Outbound, *, draft: DraftRequest | None = None,
+    ) -> AgentResponse[str]:
         try:
             from agents.web.agent import run_web_agent
 
-            research = run_web_agent(query, models=self.session.models)
+            research = run_web_agent(query, models=self.session.models, outbound=outbound)
         except ImportError:
             return reply("Install requirements-web.txt to enable web research.", error=True)
-        except ModelError as exc:
+        except (ModelError, Rejected) as exc:
             return reply(str(exc), error=True)
         except Exception:
             return reply("Web research failed. Local chat is still available.", error=True)
@@ -345,6 +350,7 @@ class Orchestrator:
         if draft is None or findings.status == "error":
             return findings
         try:
+            outbound.check()
             body = self.session.models.chat.generate([
                 {
                     "role": "system",
@@ -365,6 +371,9 @@ class Orchestrator:
                     ),
                 },
             ]).strip()
+            outbound.check()
+        except Rejected as exc:
+            return reply(str(exc), error=True)
         except ModelError as exc:
             return reply(f"Could not prepare the local draft. {exc}", error=True)
         if not body:
@@ -393,17 +402,11 @@ class Orchestrator:
     def _confirm(self, pending: Pending) -> AgentResponse[str]:
         if pending is None:
             return reply("No pending query.", error=True)
-        if isinstance(pending, DraftPreview):
-            return pending.result.model_copy(update={"needs_followup": False})
-        if isinstance(pending, DraftRequest):
-            return self._web(Plan("draft_research", draft=pending))
-        return self._web(Plan("web", pending))
+        return pending.result.model_copy(update={"needs_followup": False})
 
     @staticmethod
     def _cancel(pending: Pending) -> AgentResponse[str]:
-        if isinstance(pending, (DraftPreview, DraftRequest)):
-            return reply("Draft workflow cancelled.")
-        return reply("Query cancelled." if pending else "No pending query.")
+        return reply("Draft workflow cancelled." if pending else "No pending query.")
 
     def _clock(self, plan: Plan) -> Plan | AgentResponse[str]:
         if not plan.text:
@@ -442,7 +445,7 @@ class Orchestrator:
             )
         return Plan("preview", f"What is the current local time in {plan.text}?")
 
-    def _conversation(self, plan: Plan) -> AgentResponse[str]:
+    def _conversation(self, plan: Plan, turn: int) -> AgentResponse[str]:
         profile_answer = self.history_store.answer_profile_question(plan.text)
         if profile_answer is not None:
             return profile_answer
@@ -458,9 +461,9 @@ class Orchestrator:
             local = False
         if local is True:
             return self.session.respond(plan.text)
-        return self._web(Plan("preview", plan.text))
+        return self._web(Plan("preview", plan.text), turn)
 
-    def _web(self, plan: Plan) -> AgentResponse[str]:
+    def _web(self, plan: Plan, turn: int) -> AgentResponse[str]:
         settings = self.session.models.settings
         if not (settings.allow_web and settings.allow_cloud):
             return reply(
@@ -468,37 +471,28 @@ class Orchestrator:
                 "or use /chat for a local answer.",
                 error=True,
             )
-        if plan.action == "draft_preview" and plan.draft is not None:
-            self.pending = plan.draft
-            return reply(
-                f"Proposed web query for draft: {plan.draft.query}\n"
-                "Use /confirm to research and generate a local draft, or /cancel.",
-                followup=True,
+        try:
+            outbound = Outbound(
+                self.authorization, turn, self._revision(), lambda: self.session.models.settings,
+                self._review_disclosure, "Draft research" if plan.draft else "Research",
             )
-        if plan.action == "draft_research" and plan.draft is not None:
-            draft = self.history_store.record(
-                "writing", "draft", self._research(plan.draft.query, draft=plan.draft)
-            )
-            if draft.status == "error":
-                return draft
-            self.pending = DraftPreview(draft)
-            return draft.model_copy(update={
-                "result": (
-                    "Draft preview. Use /confirm to approve for copying, or /cancel.\n\n"
-                    + draft.result
-                ),
-                "needs_followup": True,
-            })
-        if plan.action == "preview":
-            self.pending = plan.text
-            return reply(
-                f"Proposed web query: {plan.text}\n"
-                "Use /confirm to send it to Gemini and web tools, or /cancel.",
-                followup=True,
-            )
-        if plan.action == "web":
-            return self.history_store.record("web", "research", self._research(plan.text))
-        return reply("Unsupported request.", error=True)
+            outbound.check()
+            if plan.draft is not None:
+                draft = self.history_store.record(
+                    "writing", "draft", self._research(plan.draft.query, outbound, draft=plan.draft)
+                )
+                if draft.status == "error":
+                    return draft
+                self.pending = DraftPreview(draft)
+                return draft.model_copy(update={
+                    "result": "Draft preview. Use /confirm to approve for copying, or /cancel.\n\n" + draft.result,
+                    "needs_followup": True,
+                })
+            return self.history_store.record("web", "research", self._research(plan.text, outbound))
+        except Rejected as exc:
+            return reply(str(exc), error=True)
+        finally:
+            self.authorization.end_turn(turn)
 
     def respond(self, text: str) -> AgentResponse[str]:
         plan = route(text, automation=self.automation)
@@ -574,5 +568,5 @@ class Orchestrator:
             except OSError:
                 return reply("Could not verify the Windows action. Check the target and try again.", error=True)
         if plan.action in {"chat", "classify"}:
-            return self._conversation(plan)
-        return self._web(plan)
+            return self._conversation(plan, turn)
+        return self._web(plan, turn)

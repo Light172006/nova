@@ -1,4 +1,4 @@
-"""Session-local authorization for reviewed local effects."""
+"""Session-local authorization for reviewed effects and disclosures."""
 
 import os
 import re
@@ -16,11 +16,14 @@ APPROVAL_SECONDS = 120
 Outcome = Literal[
     "requested", "approved", "denied", "cancelled", "expired", "invalidated",
     "executed", "execution failed", "partially completed", "outcome unknown",
+    "dispatch attempted", "completed", "failed", "cancelled before dispatch",
+    "cancelled after dispatch",
 ]
 Action = Literal[
     "open", "close", "routine", "volume", "mute", "move", "shutdown",
-    "create", "edit", "set", "forget",
+    "create", "edit", "set", "forget", "gemini", "tavily", "wikipedia", "page",
 ]
+Capability = Literal["automation", "coding", "profile", "outbound"]
 Revision = tuple[str, str]
 
 
@@ -80,7 +83,7 @@ def review_text(value: str, *, multiline: bool = False) -> None:
     if _SECRET_ASSIGNMENT.search(value) or any(
         secret and len(secret) >= 4 and secret in value
         for name, secret in os.environ.items()
-        if re.search(r"(?i)key|token|secret|password|credential", name)
+        if re.search(r"(?i)key|token|secret|password|credential|authorization|cookie", name)
     ):
         raise Rejected("The preview may expose a credential. Remove it from the proposed change and try again.")
 
@@ -109,7 +112,7 @@ class StepPreview:
 
 @dataclass(frozen=True)
 class Preview:
-    capability: Literal["automation", "coding", "profile"]
+    capability: Capability
     action: Action
     steps: tuple[StepPreview, ...]
 
@@ -146,10 +149,12 @@ class Result:
 class _Permit:
     """One call to one executor with the exact immutable arguments."""
 
-    def __init__(self, executor: Callable, args: tuple, checkpoint: Callable[[], None]):
+    def __init__(self, executor: Callable, args: tuple, checkpoint: Callable[[], None],
+                 dispatch: Callable[[], None]):
         self._invocation: tuple[Callable, tuple] | None = (executor, args)
         self._lock = Lock()
         self.checkpoint = checkpoint
+        self.dispatch = dispatch
 
     def claim(self, executor: Callable, args: tuple) -> None:
         with self._lock:
@@ -177,7 +182,7 @@ class Invocation:
 
 @dataclass(frozen=True)
 class Operation:
-    capability: Literal["automation", "coding", "profile"]
+    capability: Capability
     action: Action
     steps: tuple[Invocation, ...]
     revalidate: Callable[[], None]
@@ -218,6 +223,8 @@ class Authorization:
             pending, self._pending = self._pending, None
             if self._clock() >= pending.review.expires_at:
                 outcome = "expired"
+            if outcome == "cancelled" and pending.review.preview.capability == "outbound":
+                outcome = "cancelled before dispatch"
             self._record(pending.review.preview, outcome)
 
     def _record(self, preview: Preview, outcome: Outcome) -> None:
@@ -235,10 +242,26 @@ class Authorization:
                 self._turn += 1
                 self._discard("cancelled")
 
+    def end_turn(self, turn_id: int) -> None:
+        with self._lock:
+            if turn_id == self._turn:
+                self._turn += 1
+                self._discard("invalidated")
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
             self._discard("invalidated")
+
+    def _check_turn(self, turn_id: int, revision: Revision) -> None:
+        if self._closed or turn_id != self._turn:
+            raise _ReviewStopped("cancelled", "Operation cancelled.")
+        if self._revision() != revision:
+            raise Rejected("Permissions or settings changed. Request a fresh preview.")
+
+    def check_turn(self, turn_id: int, revision: Revision) -> None:
+        with self._lock:
+            self._check_turn(turn_id, revision)
 
     def prepare(self, turn_id: int, operation: Operation, revision: Revision) -> Review:
         if type(operation.steps) is not tuple or any(
@@ -249,7 +272,9 @@ class Authorization:
             step.preview for step in operation.steps
         ))
         if not preview.steps:
-            raise Rejected("There are no local effects to review.")
+            raise Rejected("There is no operation to review.")
+        if operation.capability == "outbound" and len(operation.steps) != 1:
+            raise Rejected("Review each outbound request separately.")
         for step in preview.steps:
             step.validate()
         operation.revalidate()
@@ -279,6 +304,8 @@ class Authorization:
             if decision is not Decision.APPROVE:
                 outcome: Outcome = "denied" if decision is Decision.DENY else "cancelled"
                 self._discard(outcome)
+                if outcome == "cancelled" and review.preview.capability == "outbound":
+                    return Result("cancelled before dispatch", "Disclosure cancelled before dispatch.")
                 return Result(outcome, f"Operation {outcome}.")
             self._pending = None
             self._running = pending
@@ -304,10 +331,22 @@ class Authorization:
         completed: list[str] = []
         review, operation = pending.review, pending.operation
         dispatching = False
+        dispatched = False
+        outbound = operation.capability == "outbound"
 
         def checkpoint() -> None:
             with self._lock:
                 self._check_active(pending)
+
+        def dispatch() -> None:
+            nonlocal dispatched
+            with self._lock:
+                self._check_active(pending)
+                if dispatched or not outbound:
+                    raise Rejected("This request cannot be dispatched again.")
+                operation.revalidate()
+                self._record(review.preview, "dispatch attempted")
+                dispatched = True
 
         try:
             for step in operation.steps:
@@ -318,25 +357,64 @@ class Authorization:
                         self._record(review.preview, "approved")
                     # Claim the dispatch under the same lock as close/cancel.
                     dispatching = True
-                permit = _Permit(step.executor, step.args, checkpoint)
+                permit = _Permit(step.executor, step.args, checkpoint, dispatch)
                 completed.append(step.executor(*step.args, permit=permit))
                 dispatching = False
         except _ReviewStopped as exc:
-            return self._stopped(exc.outcome, str(exc), completed)
+            if not outbound:
+                return self._stopped(exc.outcome, str(exc), completed)
+            message = str(exc)
+            if dispatched and exc.outcome == "expired":
+                message += " A DNS lookup may already have disclosed the website name."
+            result = Result(exc.outcome, message)
         except Rejected as exc:
-            return self._stopped("invalidated", str(exc), completed)
+            if not outbound:
+                return self._stopped("invalidated", str(exc), completed)
+            message = str(exc)
+            if dispatched:
+                message += " Request data may already have been disclosed."
+            result = Result("failed" if dispatched else "invalidated", message)
         except ExecutionFailed as exc:
-            return self._stopped("execution failed", str(exc), completed)
+            if not outbound:
+                return self._stopped("execution failed", str(exc), completed)
+            result = Result("failed", str(exc))
         except PartialCompletion as exc:
             return Result("partially completed", "\n".join([*completed, str(exc)]), len(completed))
         except UnknownOutcome as exc:
             return Result("outcome unknown", "\n".join([*completed, str(exc)]), len(completed))
-        except (Exception, KeyboardInterrupt):
-            if dispatching:
+        except KeyboardInterrupt:
+            if outbound:
+                self.cancel(review.turn_id)
+                result = Result("cancelled", "Operation cancelled.")
+            elif dispatching:
                 message = "Outcome unknown. Check the target before requesting this action again."
                 return Result("outcome unknown", "\n".join([*completed, message]), len(completed))
-            return self._stopped("invalidated", "Could not revalidate the operation. Request a fresh preview.", completed)
-        return Result("executed", "\n".join(completed), len(completed))
+            else:
+                return self._stopped("invalidated", "Could not revalidate the operation. Request a fresh preview.", completed)
+        except Exception:
+            if outbound:
+                result = Result(
+                    "outcome unknown" if dispatched else "invalidated",
+                    "Disclosure outcome unknown. The provider may have received it."
+                    if dispatched else "Could not validate the outbound request.",
+                )
+            elif dispatching:
+                message = "Outcome unknown. Check the target before requesting this action again."
+                return Result("outcome unknown", "\n".join([*completed, message]), len(completed))
+            else:
+                return self._stopped("invalidated", "Could not revalidate the operation. Request a fresh preview.", completed)
+        else:
+            if not outbound:
+                return Result("executed", "\n".join(completed), len(completed))
+            result = Result("completed", completed[0]) if dispatched else Result(
+                "invalidated", "The outbound executor did not claim dispatch.",
+            )
+        with self._lock:
+            if self._closed or review.turn_id != self._turn:
+                if dispatched:
+                    return Result("cancelled after dispatch", "Cancelled after dispatch. The provider may have received the disclosure.")
+                return Result("cancelled before dispatch", "Disclosure cancelled before dispatch.")
+        return result
 
     @staticmethod
     def _stopped(outcome: Outcome, message: str, completed: list[str]) -> Result:

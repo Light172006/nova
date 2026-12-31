@@ -2,7 +2,6 @@ import sys
 from types import SimpleNamespace
 
 from nova import __main__ as cli
-from nova.contracts import AgentResponse
 from nova.settings import Settings
 from nova.voice_io import VoiceIO
 
@@ -37,20 +36,17 @@ def test_recording_routes_through_the_same_session(monkeypatch, capsys):
     assert "Heard: What is my name?" in capsys.readouterr().out
 
 
-def test_spoken_confirmation_cannot_submit_web_query(monkeypatch, capsys):
-    queries = []
-
-    def research(runtime, query):
-        queries.append(query)
-        return AgentResponse[str](status="success", result="Result", needs_followup=False)
-
-    monkeypatch.setattr(cli.Orchestrator, "_research", research)
+def test_spoken_confirmation_cannot_submit_web_query(monkeypatch, capsys, provider_wire):
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-voice-test-key")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    attempts = provider_wire(lambda _: None)
     run_cli(
         monkeypatch,
-        iter(["search the web for orchids", "/listen", "/cancel", "/exit"]),
+        iter(["search the web for orchids", "/deny", "/listen", "/cancel", "/exit"]),
         transcript="/confirm",
     )
-    assert queries == []
+    assert not attempts
     assert "Type slash commands" in capsys.readouterr().out
 
 

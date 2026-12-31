@@ -23,6 +23,7 @@ from .authorization import (
 )
 from .automation_config import AutomationSettings
 from .contracts import AgentResponse
+from .local_paths import require_local_path
 
 Action = Literal[
     "open", "close", "routine", "battery", "disk", "volume", "mute", "move", "shutdown"
@@ -107,6 +108,7 @@ def _path(value: str) -> Path:
     path = Path(os.path.expandvars(value)).expanduser()
     if not path.is_absolute():
         raise AutomationError("Configure an absolute Windows path.")
+    require_local_path(path)
     return path.resolve(strict=True)
 
 
@@ -164,6 +166,7 @@ class Windows:
             permit.checkpoint()
             item.InvokeVerb("open")
         else:
+            require_local_path(target)
             identity = _identity(target) if launch.folder else _fingerprint(target)
             if target.resolve(strict=True) != target or identity != launch.identity:
                 raise AutomationError("The launch target changed. Request a new preview.")
@@ -234,6 +237,7 @@ class Windows:
 
     def disk(self, drive: str) -> str:
         root = f"{drive[0].upper()}:\\"
+        require_local_path(Path(root))
         usage = shutil.disk_usage(root)
         return f"{root} has {usage.free / (1024**3):.1f} GiB free of {usage.total / (1024**3):.1f} GiB."
 
@@ -327,6 +331,8 @@ class Windows:
 
     def move(self, move: FileMove, *, permit: _Permit | None = None) -> str:
         permit = require_permit(permit, self.move, move)
+        require_local_path(move.source)
+        require_local_path(move.destination.parent)
         if (
             move.source.resolve(strict=True) != move.source
             or move.destination.parent.resolve(strict=True) != move.destination.parent
@@ -421,7 +427,7 @@ class Automation:
         for target in self.folders.values():
             try:
                 root = _path(target)
-            except OSError:
+            except (OSError, Rejected):
                 continue
             if root.is_dir():
                 roots.append(root)

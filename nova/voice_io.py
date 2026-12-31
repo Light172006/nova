@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .local_paths import require_local_path
 from .settings import ROOT
 
 if TYPE_CHECKING:
@@ -23,13 +24,13 @@ class VoiceIO:
             if self._stt is None:
                 from voice.stt import STT
 
-                self._stt = STT()
+                self._stt = STT(local_files_only=True)
             text = self._stt.listen().strip()
         except ImportError:
             print("Microphone unavailable. Install requirements-voice.txt, or type your message.")
             return ""
         except Exception:
-            print("Could not record or transcribe. Check the microphone and Whisper setup.")
+            print("Could not record or transcribe. Check the microphone and cached Whisper model.")
             return ""
         if not text:
             print("No speech detected.")
@@ -40,6 +41,8 @@ class VoiceIO:
         spoken = text.split("\nSources\n", 1)[0]
         try:
             if self._tts is None:
+                require_local_path(self.model_path.absolute())
+                require_local_path(Path(f"{self.model_path}.json").absolute())
                 if not self.model_path.is_file() or not Path(f"{self.model_path}.json").is_file():
                     print("Speech output unavailable. Check the Piper .onnx and .onnx.json files.")
                     return

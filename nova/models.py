@@ -24,4 +24,20 @@ class ModelManager:
             raise ModelError("Set GEMINI_API_KEY in .env for web research.")
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=self.settings.gemini_model, api_key=key)
+        from .outbound import GEMINI, GeminiModel, GeminiTransport
+
+        # The Developer API adapter must never initialize cloud credentials or
+        # let the SDK select an environment-provided endpoint or HTTP backend.
+        for name in ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"):
+            if os.getenv(name, "").lower() in {"1", "true"}:
+                raise ModelError("Gemini research requires the Gemini Developer API.")
+        if os.getenv("GOOGLE_GENAI_HTTP_CLIENT", "").strip().lower() not in {"", "auto", "httpx"}:
+            raise ModelError("Gemini research requires the guarded HTTPX transport.")
+        if not {"client_args", "use_interactions_api"} <= ChatGoogleGenerativeAI.model_fields.keys():
+            raise ModelError("The installed Gemini adapter does not support guarded research.")
+        return GeminiModel(ChatGoogleGenerativeAI(
+            model=self.settings.gemini_model, api_key=key, vertexai=False,
+            base_url=GEMINI, api_version="v1beta", use_interactions_api=False,
+            max_retries=1, timeout=30, include_thoughts=False, cache=False,
+            client_args={"transport": GeminiTransport(), "trust_env": False},
+        ))

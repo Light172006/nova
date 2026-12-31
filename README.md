@@ -26,10 +26,10 @@ Ask a question, then use `/reset` to clear the conversation or `/exit` to quit. 
 
 - Type `/help` for commands. `What time is it?` and `/date` use your computer’s clock.
 - Greetings and personal conversation stay local. Public knowledge questions preview web research. Use `/chat TEXT` to force local chat.
-- After [enabling research](docs/setup.md#optional-web-research), use `/web Python 3.13 release notes` to send that query immediately.
-- Try “Search the web for Python 3.13 release notes”. Check the preview and type `/confirm` or `/cancel`. Any other input discards that preview and runs as a new request.
+- After [enabling research](docs/setup.md#optional-web-research), use `/web Python 3.13 release notes` to start research. Review each outbound request before sending it.
+- Try “Search the web for Python 3.13 release notes”. Check the provider, destination and content. Type `/confirm`, `/deny` or `/cancel` at the review prompt. A new message discards that review and starts a new turn.
 
-- Use `/draft QUERY | BRIEF` to research a topic and prepare a sourced draft. Confirm the research, review the draft, then confirm again to get the approved text for copying. [Writing setup](docs/setup.md#research-backed-drafts)
+- Use `/draft QUERY | BRIEF` to research a topic and prepare a sourced draft. Review each research request, then review the draft and confirm to get the text for copying. [Writing setup](docs/setup.md#research-backed-drafts)
 - Use `/code PATH:START-END | REQUEST` to preview a local edit, or omit the range to propose a new file. [Coding setup](docs/setup.md#workspace-coding)
 
 ## What works today
@@ -70,7 +70,7 @@ Use `activity_enabled: true` to record review and execution outcomes. Stored dai
 
 Nova sends chat to the local Ollama service on port 11434. Pull models explicitly with Ollama. Copy [the example](config/config.example.yaml) to `config/config.yaml` to change settings. Keep keys in `.env`. Both private files are ignored by Git.
 
-Web research sends queries and tool output to external services. It requires both `allow_cloud` and `allow_web`. Local inference never falls back to Gemini. Optional speech tools need separate voice assets. See [setup and data flows](docs/setup.md) before using them.
+Web research sends queries and tool output to external services. It requires both `allow_cloud` and `allow_web`, plus approval for each request. [Outbound authorization](docs/desktop-outbound.md) Local inference never falls back to Gemini. Optional speech tools need separate voice assets. See [setup and data flows](docs/setup.md) before using them.
 
 ## Building Nova
 

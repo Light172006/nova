@@ -21,16 +21,5 @@ jobs:
           ANONYMIZED_TELEMETRY: 'false'
           HF_HUB_OFFLINE: '1'
         run: |
-          $guard = Join-Path $env:RUNNER_TEMP 'nova-offline'
-          New-Item -ItemType Directory -Force $guard | Out-Null
-          @'
-          import socket, sys
-          def offline(event, args):
-              if event in ("socket.connect", "socket.sendto") and args[0].family in (socket.AF_INET, socket.AF_INET6):
-                  raise PermissionError("Network disabled for tests")
-              if event == "socket.getaddrinfo":
-                  raise PermissionError("Network disabled for tests")
-          sys.addaudithook(offline)
-          '@ | Set-Content (Join-Path $guard 'sitecustomize.py') -Encoding ascii
-          $env:PYTHONPATH = $guard
+          $env:PYTHONPATH = Join-Path $PWD 'tests/offline'
           python -m pytest -q --tb=short

@@ -101,15 +101,15 @@ python -m pip install -r requirements-web.txt
 
 Copy `.env.example` to `.env` and `config/config.example.yaml` to `config/config.yaml` if missing. Existing environment variables take precedence over `.env`. Set `GEMINI_API_KEY` and `TAVILY_API_KEY`. Choose a tool-capable `gemini_model` available to your account. Enable both `allow_cloud` and `allow_web` only if you agree to send requests externally.
 
-Run `python -m nova` in the repository root. Type `/web What changed in Python 3.13?` to submit the query immediately. Check the summary, key points, publication dates, source links and caveats. A partial answer carries a visible label. Web requests omit local history, retrieved memories and the persona. Web answers stay outside local memory, so include the subject again in follow-up searches.
+Run `python -m nova` in an interactive terminal. Type `/web What changed in Python 3.13?` or ask “Search the web for Python 3.13”. The terminal shows the provider, purpose, destination and exact disclosure before each request. Type `/confirm` to approve that request, `/deny` to reject or `/cancel` to stop. Tool calls, webpage redirects, Gemini requests with tool results and structured repairs each need their own decision. Any new message cancels the current review and starts a new turn. The research result includes the summary, sources and caveats. Keep the subject in follow-up questions because research stays outside chat memory.
 
-Try “Search the web for Python 3.13”. Nova previews the outbound query. Only `/confirm` as the next nonempty input submits that preview. Use `/cancel` to discard it. Public information questions also trigger previews, including questions about stable facts. Clear personal history questions bypass classification. When both web permissions are enabled, Ollama classifies ambiguous input locally. An unavailable classifier or an unrecognized label leads to a preview. With either permission off, ambiguous messages receive a labelled local reply. Explicit research and obvious public questions still report that research is disabled. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
+Public information questions also trigger previews, including questions about stable facts. Clear personal history questions bypass classification. When both web permissions are enabled, Ollama classifies ambiguous input locally. An unavailable classifier or an unrecognized label leads to a preview. With either permission off, ambiguous messages receive a labelled local reply. Explicit research and obvious public questions still report that research is disabled. If automatic routing misses a question, use `/web` or `/chat` explicitly. The text CLI’s `/time` and `/date` use the system clock without invoking a model.
 
 To check failure recovery, start with either permission disabled and try `/web test`. Expect a permission message. Then use `/time` or `/chat hello` in the same session. When research is enabled, a batch exceeding five tool calls or three page fetches in a single request stops the research. Try narrowing the query.
 
-For standalone JSON output, run `python -m agents.web.agent`. Ask “What changed in Python 3.13?” and inspect the JSON summary, citations and caveats. Type `exit` to stop. A disabled configuration stops before model creation. Search needs Tavily credentials. If the provider rejects the model, check its availability and your quota. The agent uses one configured model for research and any JSON repair.
+For standalone JSON results with interactive disclosure review, run `python -m agents.web.agent` in a terminal. Ask “What changed in Python 3.13?” and inspect the JSON summary, citations and caveats. Type `exit` to stop. A disabled configuration stops before model creation. Search needs Tavily credentials. If the provider rejects the model, check its availability and your quota. The agent uses one configured model for research and any JSON repair.
 
-Gemini receives the request and tool results. Tavily receives search terms. Wikipedia and fetched sites receive HTTP requests. Avoid sensitive input. The date tool defaults to Asia/Kolkata and accepts an IANA zone via `NOVA_TIMEZONE`.
+When approved, Gemini receives the reviewed research request and tool results. Tavily receives the search terms. Wikipedia and fetched sites receive the reviewed URL and parameters. Private chat history, memory, profile and local files are never added automatically. Avoid sensitive input. [Outbound authorization and limits](desktop-outbound.md) The date tool defaults to Asia/Kolkata and accepts an IANA zone via `NOVA_TIMEZONE`.
 
 ### Research-backed drafts
 
@@ -117,12 +117,11 @@ With web research enabled and Ollama running, try:
 
 ```text
 /draft latest Python 3.13 release notes | Short update for the engineering team
-/confirm
 ```
 
-The first confirmation sends the query before the pipe to the web agent. The optional writing brief after the pipe stays on your machine. Ollama composes the draft from the returned findings, and Nova appends the research sources and caveats. If research yields no verified sources, Nova reports the problem.
+Review each research disclosure for the query before the pipe. The optional writing brief after the pipe stays on your machine. Ollama composes the draft from the returned findings, and Nova appends the research sources and caveats. If research yields no verified sources, Nova reports the problem.
 
-Read the full preview, then type `/confirm` again to get the approved text for copying and manual delivery. Use `/cancel` to discard either preview. Any other input expires the pending approval. To revise a draft, start a new `/draft` with an updated brief.
+Read the full draft preview, then type `/confirm` to get the approved text for copying and manual delivery. Use `/cancel` to discard either preview. Any other input expires the pending approval. To revise a draft, start a new `/draft` with an updated brief.
 
 ## Optional voice
 
@@ -130,12 +129,13 @@ Complete local chat setup, then install the audio dependencies.
 
 ```powershell
 python -m pip install -r requirements-voice.txt
+python -c "from faster_whisper.utils import download_model; download_model('base')"
 python -m nova --voice
 ```
 
 The default Piper voice is stored in Git LFS. Install [Git LFS](https://git-lfs.com/), then run `git lfs pull` from the repository root to fetch the weights. The matching configuration is included in `voice/models/`. To use a different Piper voice, pass `--voice-model path/to/voice.onnx` and keep its `.onnx.json` beside it.
 
-Enable microphone access in Windows and select working default audio devices. Type `/listen` to record one English utterance. Recording ends after a pause following speech or after 15 seconds. Whisper may download its model the first time you record. The microphone opens only when you request a recording.
+Enable microphone access in Windows and select working default audio devices. Type `/listen` to record one English utterance. Recording ends after a pause following speech or after 15 seconds. The setup command downloads the Whisper model. Recording uses the cached model. The microphone opens only when you request a recording.
 
 Alternate typing and recording in the same session. For a smoke test, type an introduction, then say “What is my name?” on the next turn. Try saying “What time is it now?” and check that the terminal and spoken reply agree. Type slash commands such as `/confirm` yourself. Starting `/listen` or `record` clears a previous approval even if transcription fails. Voice mode announces the status of code previews and drafts over 400 characters. Review the complete text on screen. A spoken request to search online still shows a preview for you to confirm. Web source links appear in the terminal.
 
@@ -149,7 +149,7 @@ Install the optional Windows adapters in your existing environment.
 python -m pip install -r requirements-automation.txt
 ```
 
-Add this section to your private `config/config.yaml`. Change the example paths to folders and executables on your PC. Nova expands Windows environment variables such as `%USERPROFILE%`. Restart Nova after changing the config.
+Add this section to your private `config/config.yaml`. Change the example paths to folders and executables on your PC. Nova expands Windows environment variables such as `%USERPROFILE%`. Use local drive paths without filesystem redirection. Restart Nova after changing the config.
 
 ```yaml
 automation:
@@ -230,7 +230,7 @@ python -m pip install -r requirements-web.txt -r requirements-memory.txt pytest
 python -m pytest -q
 ```
 
-The suite uses simulated model and network responses and a temporary Chroma store for the restart test. It does not qualify a Windows GPU, microphone, voice files or live API credentials. For a release, also run the manual checks above on the target machine.
+The suite blocks external Python sockets and DNS while permitting numeric loopback fixtures. It uses simulated model and network responses and a temporary Chroma store for the restart test. It does not qualify a Windows GPU, microphone, voice files or live API credentials. For a release, also run the manual checks above on the target machine.
 
 ## Workspace coding
 

@@ -17,9 +17,9 @@ Nova runs as one Python process per entry point. The current design shares setti
 
 ### Text orchestration
 
-The [orchestrator](../nova/orchestrator.py) turns each input into one action with a text argument. Deterministic commands handle the local clock and session controls. Greetings go to ChatSession. Public question forms, freshness cues and natural search requests preview web research. Clear first-person history questions go directly to local recall when memory is enabled. With either web permission off, ambiguous input receives a labelled local reply. Otherwise Ollama classifies remaining messages using only the current message. A positive conversational label enables local chat and personal recall. An unavailable classifier or invalid label produces a research preview. Explicit `/web` runs one research workflow immediately. The orchestrator withholds unsourced success and partial responses. A single pending query expires on the next input. Confirmation consumes it before execution, including on failure.
+The [orchestrator](../nova/orchestrator.py) turns each input into one action with a text argument. Deterministic commands handle the local clock and session controls. Greetings go to ChatSession. Public question forms, freshness cues and natural search requests preview web research. Clear first-person history questions go directly to local recall when memory is enabled. With either web permission off, ambiguous input receives a labelled local reply. Otherwise Ollama classifies remaining messages using only the current message. A positive conversational label enables local chat and personal recall. An unavailable classifier or invalid label produces a research preview. Explicit `/web` starts the same reviewed research workflow. The orchestrator withholds unsourced success and partial responses. Each disclosure gets one review bound to the current turn and expires or is consumed independently.
 
-Both network permissions are checked before importing research dependencies and again by the model manager during provider initialization. The web workflow shares the current configuration and sends only the query to the agent. It renders the validated result directly, preserving status, follow-up flag, points, dates, citations and caveats. Neither chat history nor retrieved memory is passed to the agent. Provider failure leaves local chat usable.
+Both network permissions are checked before importing research dependencies and again during request preparation, decision and transport dispatch. [Outbound authorization](desktop-outbound.md) The web workflow shares the current configuration and sends only the query to the agent. It renders the validated result directly, preserving status, follow-up flag, points, dates, citations and caveats. Neither chat history nor retrieved memory is passed to the agent. Provider failure leaves local chat usable.
 
 ### Local request
 
@@ -56,7 +56,7 @@ After a successful reply, the session writes one raw user and assistant pair. Em
 
 The managed web provider checks both permissions before constructing a Gemini client. LangChain exposes time, search, public page extraction and Wikipedia. [WebAgentResponse](../agents/web/schemas.py) specializes the shared envelope with a summary, key points, sources and caveats. Invalid output gets at most one repair with the configured model. Injected test agents need an explicit repair callable.
 
-The status is `success`, `partial` or `error`. Consumers must preserve `needs_followup` and any caveats. URL filtering checks whether a URL appeared in tool output. It cannot establish that a page supports a particular claim. LangChain middleware enforces five tool calls overall and three fetch_page calls per invocation. An over-budget batch stops before execution. One JSON repair may run separately without tools.
+The status is `success`, `partial` or `error`. Consumers must preserve `needs_followup` and any caveats. URL filtering checks whether a URL appeared in tool output. It cannot establish that a page supports a particular claim. A sequential tool loop enforces five tool calls overall and three fetch_page calls per invocation. An over-budget batch stops before execution. One JSON repair may run separately without tools.
 
 ### Windows automation
 
@@ -76,7 +76,7 @@ Local chat has no hosted fallback. Nova targets loopback port 11434, bypasses HT
 
 ### Writing workflow
 
-`/draft QUERY | BRIEF` shares the orchestrator’s single pending slot. The first confirmation runs the existing web agent on the query only. Local Ollama receives the research findings and brief in an isolated generation call, without conversation history or memory. Nova attaches the research citations and caveats to the returned body and holds that exact draft for a second confirmation. Approval returns the stored text for manual delivery. Optional activity history records the operation and outcome without storing the draft or query.
+`/draft QUERY | BRIEF` starts reviewed web research using the query only. Local Ollama receives the research findings and brief in an isolated generation call, without conversation history or memory. Nova attaches the research citations and caveats to the returned body and holds that exact draft for a separate copy confirmation. Approval returns the stored text for manual delivery. Optional activity history records the operation and outcome without storing the draft or query.
 
 ### Coding workflow
 

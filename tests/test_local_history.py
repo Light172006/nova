@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 from conftest import approve
 
-from nova.authorization import ExecutionFailed
+from nova.authorization import Decision, ExecutionFailed
 from nova.automation import AudioState, Windows
 from nova.chat import ChatSession
 from nova.contracts import AgentResponse
@@ -18,7 +18,7 @@ def runtime(tmp_path, **options):
     models.chat = Mock()
     models.chat.is_conversational.return_value = True
     models.chat.generate.return_value = "Normal chat"
-    app = Orchestrator(ChatSession(models))
+    app = Orchestrator(ChatSession(models), review_disclosure=lambda _: Decision.APPROVE)
     app.history_store.journal = Journal(
         tmp_path / "nova.sqlite3", models.settings.activity_retention_days
     )

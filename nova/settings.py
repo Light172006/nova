@@ -1,5 +1,7 @@
 """Settings for source checkouts. Environment variables win over .env."""
 
+from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
 import yaml
@@ -7,9 +9,35 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .automation_config import AutomationSettings
+from .authorization import Rejected
+from .local_paths import require_local_path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config" / "config.yaml"
+
+
+def config_revision(path: Path = DEFAULT_CONFIG) -> Callable[[], str]:
+    path = path.absolute()
+
+    def stamp() -> str:
+        try:
+            require_local_path(path)
+            return sha256(path.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            return "missing"
+
+    initial = stamp()
+
+    def current() -> str:
+        try:
+            value = stamp()
+        except OSError:
+            raise Rejected("Cannot verify settings. Check the configuration and restart Nova.") from None
+        if value != initial:
+            raise Rejected("The config file changed. Restart Nova before approving operations.")
+        return value
+
+    return current
 
 
 class Settings(BaseModel):
@@ -40,10 +68,13 @@ class Settings(BaseModel):
 
 
 def load_settings(path: Path | None = None) -> Settings:
+    target = (path or DEFAULT_CONFIG).absolute()
+    require_local_path(target)
+    require_local_path(ROOT / ".env")
     load_dotenv(ROOT / ".env")
-    if path is None and not DEFAULT_CONFIG.exists():
+    if path is None and not target.exists():
         return Settings()
-    data = yaml.safe_load((path or DEFAULT_CONFIG).read_text(encoding="utf-8"))
+    data = yaml.safe_load(target.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         # Existing private Phase 1 configs should work without edits.
         data.pop("allow_downloads", None)

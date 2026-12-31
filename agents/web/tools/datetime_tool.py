@@ -6,7 +6,8 @@ import os
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from langchain_core.tools import tool
+from ._common import tool
+
 
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 _IST_FALLBACK = timezone(timedelta(hours=5, minutes=30), "IST")
