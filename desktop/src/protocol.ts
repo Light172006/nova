@@ -51,7 +51,9 @@ export function valid(record: unknown): record is Message {
 }
 
 // The renderer receives only this projection. Worker records stay in the host.
-type Status = { phase: string; sessionId?: string; degraded?: boolean };
+export type RuntimeSnapshot = Extract<Message, { name: "runtime.snapshot" }>["payload"];
+export type RuntimePhase = RuntimeSnapshot["phase"];
+export type Status = { phase: RuntimePhase; sessionId?: string; degraded?: boolean };
 export function status(value: unknown): Status {
   if (!object(value) || !matches("phase",value.phase) ||
       !Object.keys(value).every(k => ["phase","sessionId","activeTurn","outcome","degraded"].includes(k)) ||

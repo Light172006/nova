@@ -95,9 +95,11 @@ $names = @($items | Where-Object {{ !$_.Current.IsOffscreen -and $_.Current.Boun
 """)
     names = json.loads(base64.b64decode(result))
     visible_text = ' '.join(' '.join(names).split())
-    return ('NOVA is starting' in names
-            and 'The desktop shell is ready. Assistant features are not connected yet.' in names
-            and 'Local window · Local worker ready · Chat controls unavailable' in visible_text), names
+    return ('event horizon' in {name.casefold() for name in names}
+            and 'Latest response' in names
+            and 'Local worker ready' in visible_text
+            and 'Chat controls unavailable' in visible_text
+            and 'Synthetic data' not in names), names
 
 
 def await_content(handle):
@@ -105,7 +107,7 @@ def await_content(handle):
     while True:
         ready, names = check_content(handle)
         if ready:
-            log(visible_heading_description_status=True)
+            log(visible_horizon_response_runtime_status=True)
             return
         require(CLOCK() < deadline, f'Expected visible UI Automation text missing. Observed {names!r}')
         time.sleep(.2)
