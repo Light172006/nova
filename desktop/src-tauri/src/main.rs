@@ -47,11 +47,14 @@ fn main() {
         let service = service_windows::Lifecycle::default();
         let setup = service.clone();
         let on_exit = service.clone();
-        let bridge = bridge::Bridge::default();
+        let bridge = bridge::Bridge::new(std::env::args_os().any(|arg| arg == "--synthetic-text"));
         let pages = bridge.clone();
         let exit = builder
             .manage(bridge.clone())
-            .invoke_handler(tauri::generate_handler![bridge::runtime_snapshot])
+            .invoke_handler(tauri::generate_handler![
+                bridge::runtime_snapshot,
+                bridge::runtime_text
+            ])
             .on_page_load(move |view, _| {
                 if view.label() == "main" {
                     pages.refresh()

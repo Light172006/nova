@@ -534,6 +534,9 @@ kbd { font: inherit; color: var(--text); }
     grid-template-rows: minmax(125px, 1fr) auto;
   }
   .latest-response[data-expanded="true"] .response-content { max-height: 33vh; }
+  .workspace[data-request-error="true"] .latest-response[data-expanded="true"] .response-content {
+    max-height: min(7.25rem, 22vh);
+  }
 }
 @media (max-height: 475px) {
   .workspace, .workspace[data-expanded="true"], .workspace[data-approval="true"] {

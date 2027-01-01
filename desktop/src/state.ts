@@ -1,9 +1,10 @@
 import type { Message } from "../protocol/message";
-import type { RuntimePhase, RuntimeSnapshot, Status } from "./protocol";
+import type { NativeCommand, RuntimePhase, RuntimeSnapshot, Status } from "./protocol";
 import { fixtures, followup, longAnswer } from "./fixtures";
 
 export type Answer = NonNullable<RuntimeSnapshot["visible"]> & {
   citations?: readonly { label: string; source: string }[];
+  provisional?: boolean;
 };
 export type OperationStage = Extract<Message, { name: "phase.changed" }>["payload"]["stage"];
 export type Panel = "customization" | "mission";
@@ -18,6 +19,7 @@ export type ApprovalPreview = {
   consequences: string[];
   action: string;
   validity: "pending" | "expired";
+  native?: boolean;
 };
 type Sample = Extract<Message, { name: "metrics.sample" }>["payload"]["samples"][number];
 export type Measurement = { state: "available"; sample: Sample } | { state: "unavailable" | "stale" | "error" };
@@ -38,6 +40,9 @@ export type RuntimeView = {
 type Review = { runtime: RuntimeView; scenario: RuntimePhase };
 export type State = {
   native: RuntimeView;
+  snapshot?: Status;
+  request?: NativeCommand;
+  requestError?: string;
   review?: Review;
   layout: Layout;
   drawer?: Panel;
@@ -76,11 +81,35 @@ export function saveLayout(layout: Layout) {
 }
 
 function projection(snapshot: Status): RuntimeView {
-  const { phase, degraded } = snapshot;
-  const status = degraded ? "Worker unresponsive" : phase === "idle" ? "Local worker ready" :
-    phase === "error" ? "Worker unavailable · Restart NOVA" :
-    phase === "booting" ? "Local worker starting" : "Local worker";
-  return { phase, status, capabilities: [], error: degraded || phase === "error" ? status : undefined };
+  const { phase, degraded, activeTurn, stage, outcome, reason } = snapshot;
+  const status = degraded ? "Worker unresponsive" :
+    phase === "reloading" ? "Restarting the local worker" :
+    phase === "shutting_down" ? "Stopping the local worker" :
+    phase === "booting" ? "Starting the local worker" :
+    stage === "stopping" ? "Stopping the active turn…" :
+    phase === "awaiting_confirmation" ? "Waiting for a review decision" :
+    phase === "executing" ? "Executing the active turn" :
+    phase === "thinking" ? stage === "generation" ? "Generating a local answer" : "Processing the active turn" :
+    outcome === "unknown" ? "Turn outcome unknown. Check any effects before retrying." :
+    outcome === "cancelled" ? "Turn cancelled" :
+    reason === "partial" || snapshot.visible?.status === "partial" ? "Turn partially completed" :
+    reason === "dispatched" ? "Turn completed after dispatch" :
+    outcome === "failed" ? "Turn failed" :
+    phase === "error" ? snapshot.canRestart ? "Local worker unavailable. Check the installed model, then retry." :
+      "Local worker unavailable. Check the installed model and restart NOVA." : "Local worker ready";
+  const capabilities: RuntimeView["capabilities"] = [];
+  if (snapshot.canSubmit && !activeTurn && !degraded) capabilities.push("submit");
+  if (snapshot.canCancel && activeTurn && !degraded) capabilities.push("turn.cancel");
+  const answer = snapshot.visible ?? (snapshot.provisional ? {
+    status: "success" as const, result: snapshot.provisional, needs_followup: false, provisional: true,
+  } : undefined);
+  const approval: ApprovalPreview | undefined = snapshot.approval && !degraded ? {
+    category: snapshot.approval, target: "Protected operation", validity: "pending", native: true,
+    action: "Confirm", consequences: ["Execution is paused. Deny the request or stop this turn."],
+  } : undefined;
+  const active = activeTurn && stage ? { stage, operation: approval ? "Protected operation" : "Local turn" } : undefined;
+  return { phase, status, capabilities, answer, approval, activeTurn: active,
+    error: degraded || (phase === "error" && !answer) ? status : undefined };
 }
 
 export function initialState(preview: boolean, layout = defaultLayout): State {
@@ -92,9 +121,16 @@ export function initialState(preview: boolean, layout = defaultLayout): State {
   };
 }
 
-export const currentRuntime = (state: State) => state.review?.runtime ?? state.native;
-export const canSubmit = (state: State) => !!state.review && currentRuntime(state).capabilities.includes("submit");
-export const canStop = (state: State) => !!state.review && currentRuntime(state).capabilities.includes("turn.cancel");
+export function currentRuntime(state: State): RuntimeView {
+  if (state.review) return state.review.runtime;
+  if (state.request === "turn.cancel" && state.snapshot?.activeTurn) {
+    return { ...state.native, status: "Stop requested…", approval: undefined,
+      answer: state.native.answer?.provisional ? undefined : state.native.answer };
+  }
+  return state.native;
+}
+export const canSubmit = (state: State) => (state.review || !state.request) && currentRuntime(state).capabilities.includes("submit");
+export const canStop = (state: State) => (state.review || !state.request) && currentRuntime(state).capabilities.includes("turn.cancel");
 export const panelPresentation = (panel: Panel, width: number): "inline" | "folded" | "drawer" => {
   if (width < 1040) return "drawer";
   return panel === "customization" && width < 1200 ? "folded" : "inline";
@@ -102,6 +138,9 @@ export const panelPresentation = (panel: Panel, width: number): "inline" | "fold
 
 type Action =
   | { type: "native"; snapshot: Status }
+  | { type: "nativeRequest"; command: NativeCommand }
+  | { type: "nativeAccepted"; command: NativeCommand; snapshot: Status }
+  | { type: "nativeRejected"; message: string }
   | { type: "review"; enabled: boolean }
   | { type: "scenario"; phase: RuntimePhase }
   | { type: "draft"; value: string }
@@ -119,25 +158,34 @@ function showReview(state: State, runtime: RuntimeView, scenario: RuntimePhase):
   return { ...state, review: { runtime, scenario }, expanded: false };
 }
 
+function updateNative(state: State, snapshot: Status): State {
+  if (snapshot.revision !== undefined && state.snapshot?.revision !== undefined &&
+      snapshot.revision <= state.snapshot.revision) return state;
+  const newTurn = snapshot.activeTurn && (snapshot.activeTurn !== state.snapshot?.activeTurn ||
+    snapshot.sessionId !== state.snapshot?.sessionId);
+  return { ...state, snapshot, native: projection(snapshot), expanded: newTurn && !state.review ? false : state.expanded };
+}
+
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
-    case "native": {
-      const native = projection(action.snapshot);
-      return native.phase === state.native.phase && native.status === state.native.status ? state : { ...state, native };
-    }
+    case "native": return updateNative(state, action.snapshot);
+    case "nativeRequest": return { ...state, request: action.command, requestError: undefined };
+    case "nativeAccepted": return { ...updateNative(state, action.snapshot), request: undefined,
+      draft: action.command === "submit" && !state.review ? "" : state.draft };
+    case "nativeRejected": return { ...state, request: undefined, requestError: action.message };
     case "review":
       return { ...state, review: action.enabled ? { runtime: fixtures.idle, scenario: "idle" } : undefined,
-        draft: "", expanded: false, periodOffset: 0 };
+        draft: "", expanded: false, periodOffset: 0, requestError: undefined };
     case "scenario":
       return state.review ? showReview({ ...state, periodOffset: 0 }, fixtures[action.phase], action.phase) : state;
     case "draft": return canSubmit(state) ? { ...state, draft: action.value } : state;
     case "submit": {
-      if (!canSubmit(state) || !state.draft.trim()) return state;
+      if (!state.review || !canSubmit(state) || !state.draft.trim()) return state;
       const answer = /\b(long|detail|guide)\b/i.test(state.draft) ? longAnswer : followup;
       return showReview({ ...state, draft: "" }, { ...fixtures.idle, status: "Fixture response ready", answer }, "idle");
     }
     case "stop":
-      return canStop(state) ? showReview(state, { ...fixtures.idle, answer: currentRuntime(state).answer, status: "Fixture stopped" }, "idle") : state;
+      return state.review && canStop(state) ? showReview(state, { ...fixtures.idle, answer: currentRuntime(state).answer, status: "Fixture stopped" }, "idle") : state;
     case "deny":
       return state.review && state.review.runtime.approval ?
         showReview(state, { ...fixtures.idle, answer: undefined, status: "Fixture request denied" }, "idle") : state;

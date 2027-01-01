@@ -14,8 +14,6 @@ def initialize(runtime):
 
     class Blocked:
         def generate(self, _):
-            with runtime.changed:
-                runtime.phase_event("thinking", "generation")
             assert current.get().stopped.wait(5)
             return "CANARY_CANCELLED"
 

@@ -6,6 +6,7 @@ from .context import build_prompt, calibrated_ratio, cost, recent_pairs
 from .contracts import AgentResponse, Message
 from .identity import question_key, stated_fact
 from .models import ModelError, ModelManager
+from .ollama import ReplyLimit
 from .recall import (
     Statement,
     evidence_prompt,
@@ -15,7 +16,7 @@ from .recall import (
     strong_matches,
 )
 from .settings import ROOT
-from .turn import current
+from .turn import Interrupted, answer_text, current
 
 PERSONA = ROOT / "agents" / "chat" / "persona_prompt_v2.txt"
 GREETING = "At your service sir."
@@ -176,12 +177,23 @@ class ChatSession:
                 blocks = [recalled] if recalled else self._recall(text)
             prompt, raw = build_prompt(settings, self.history, text, blocks, self._ratio)
             if answer is None:
-                answer = self.models.chat.generate(prompt).strip()
+                turn = current.get()
+                if turn and turn.on_generation:
+                    turn.on_generation()
+                token = answer_text.set(turn.on_text if turn else None)
+                try:
+                    answer = self.models.chat.generate(prompt).strip()
+                finally:
+                    answer_text.reset(token)
                 if answer:
                     measured = getattr(self.models.chat, "last_prompt_tokens", None)
                     self._ratio = calibrated_ratio(prompt, measured)
             if not answer:
                 raise ModelError("The model returned an empty reply. Try again.")
+        except Interrupted:
+            raise
+        except ReplyLimit as exc:
+            return AgentResponse[str](status="partial", result=str(exc), needs_followup=True)
         except ModelError as exc:
             return AgentResponse[str](status="error", result=str(exc), needs_followup=True)
         except Exception:

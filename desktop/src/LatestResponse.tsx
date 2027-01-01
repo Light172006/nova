@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import type { Answer } from "./state";
 
@@ -26,6 +26,7 @@ export function FormattedReply({ text }: { text: string }) {
 
 export function LatestResponse({ answer, expanded, expand }: { answer?: Answer; expanded: boolean; expand: () => void }) {
   const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => setCopyStatus(""), [answer?.result]);
   async function copy() {
     if (!answer) return;
     try {
@@ -39,7 +40,7 @@ export function LatestResponse({ answer, expanded, expand }: { answer?: Answer; 
     <div className="response-header">
       <h2 id="response-title"><Icon name="terminal" size={16} />Latest response</h2>
       {answer && <div className="response-actions">
-        <button className="icon-button" type="button" onClick={() => void copy()} aria-label="Copy response" title="Copy response"><Icon name="copy" size={15} /></button>
+        <button className="icon-button" type="button" onClick={() => void copy()} disabled={answer.provisional} aria-label="Copy response" title="Copy response"><Icon name="copy" size={15} /></button>
         <button className="icon-button" type="button" onClick={expand} aria-controls="response-content" aria-expanded={expanded}
           aria-label={expanded ? "Collapse response" : "Expand response"} title={expanded ? "Collapse response" : "Expand response"}>
           <Icon name={expanded ? "collapse" : "expand"} size={15} />
@@ -48,6 +49,7 @@ export function LatestResponse({ answer, expanded, expand }: { answer?: Answer; 
     </div>
     <div id="response-content" className="response-content" tabIndex={answer ? 0 : undefined} role="region" aria-label="Response content">
       {answer ? <>
+        {answer.provisional && <p className="response-flag">Streaming response</p>}
         {answer.status !== "success" && <p className={"response-flag " + answer.status}>{answer.status === "partial" ? "Partial result" : "Response error"}</p>}
         <FormattedReply text={answer.result} />
         {answer.citations?.map(({ label, source }, index) => <p className="citation" key={index}>

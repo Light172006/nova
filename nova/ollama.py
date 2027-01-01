@@ -15,11 +15,15 @@ import httpx
 
 from .contracts import Message
 from .settings import Settings
-from .turn import checkpoint, current
+from .turn import Interrupted, answer_text, checkpoint, current
 
 
 class ModelError(RuntimeError):
     """Safe to display without exposing prompts or credentials."""
+
+
+class ReplyLimit(Exception):
+    """The model returned visible text and stopped at its generation limit."""
 
 
 T = TypeVar("T")
@@ -58,7 +62,7 @@ def _close_local_client(client: httpx.Client) -> None:
         client.close()
 
 
-def _interruptible(operation: Callable[[], T]) -> T:
+def _interruptible(operation: Callable[[], T], *, abort=None) -> T:
     # A blocked socket read on Windows can defer Ctrl+C. The caller owns and
     # closes the request client when this interruptible wait ends.
     results: Queue[T | Exception] = Queue(maxsize=1)
@@ -80,6 +84,12 @@ def _interruptible(operation: Callable[[], T]) -> T:
         try:
             checkpoint()
             result = results.get(timeout=0.05)
+        except Interrupted:
+            if abort is not None:
+                abort()
+                # The desktop stays busy until the request thread has exited.
+                stopped.wait()
+            raise
         except Empty:
             if stopped.is_set() and results.empty():
                 raise ModelError("Ollama request ended without a result.")
@@ -301,6 +311,15 @@ class LocalChat:
         return chunks()
 
     def generate(self, messages: list[Message]) -> str:
+        if answer_text.get() is not None:
+            client = _new_local_client()
+            try:
+                return _interruptible(
+                    lambda: self._collect_reply(messages, client=client, _local_client=True),
+                    abort=lambda: _close_local_client(client),
+                )
+            finally:
+                _close_local_client(client)
         if os.name == "nt":
             return self._generate_windows(messages)
         return self._collect_reply(messages)
@@ -311,19 +330,27 @@ class LocalChat:
     def _collect_reply(self, messages: list[Message], *, client: httpx.Client | None = None,
                        _local_client: bool = False) -> str:
         parts = []
+        publish = answer_text.get()
+        limited = False
         stream = (self._stream_with_local_client(messages, client=client) if _local_client
                   else self.stream_generation(messages, client=client))
         with closing(stream) as chunks:
             for chunk in chunks:
                 if chunk.get("done") is True:
                     self.last_prompt_tokens = chunk.get("prompt_eval_count")
+                    limited = chunk.get("done_reason") == "length"
                 message = chunk.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
-                if isinstance(content, str):
+                if isinstance(content, str) and content:
+                    if publish is not None:
+                        publish(content)
                     parts.append(content)
         if not parts:
             raise ModelError("Ollama returned no chat message. Choose a chat model in config/config.yaml.")
-        return "".join(parts).strip()
+        answer = "".join(parts).strip()
+        if publish is not None and limited and answer:
+            raise ReplyLimit(answer)
+        return answer
 
 
 def embed(text: str) -> list[float]:

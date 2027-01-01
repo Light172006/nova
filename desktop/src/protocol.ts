@@ -53,13 +53,35 @@ export function valid(record: unknown): record is Message {
 // The renderer receives only this projection. Worker records stay in the host.
 export type RuntimeSnapshot = Extract<Message, { name: "runtime.snapshot" }>["payload"];
 export type RuntimePhase = RuntimeSnapshot["phase"];
-export type Status = { phase: RuntimePhase; sessionId?: string; degraded?: boolean };
+export type NativeCommand = "submit" | "turn.cancel" | "approval.deny" | "runtime.retry";
+export type Status = {
+  phase: RuntimePhase;
+  sessionId?: string;
+  revision?: number;
+  degraded?: boolean;
+  synthetic?: true;
+  activeTurn?: string | null;
+  outcome?: NonNullable<RuntimeSnapshot["lastTurn"]>["outcome"] | "none" | null;
+  reason?: NonNullable<RuntimeSnapshot["lastTurn"]>["reason"];
+  stage?: RuntimeSnapshot["stage"];
+  canSubmit?: boolean;
+  canCancel?: boolean;
+  canRestart?: boolean;
+  provisional?: string;
+  visible?: RuntimeSnapshot["visible"];
+  approval?: NonNullable<RuntimeSnapshot["approval"]>["category"];
+};
 export function status(value: unknown): Status {
+  const common = ["phase", "sessionId", "activeTurn", "outcome", "degraded", "revision"];
+  const synthetic = { stage: "stage", canSubmit: "bool", canCancel: "bool", canRestart: "bool", provisional: "text",
+    visible: "answer", approval: "approvalCategory", reason: "terminalReason" };
   if (!object(value) || !matches("phase",value.phase) ||
-      !Object.keys(value).every(k => ["phase","sessionId","activeTurn","outcome","degraded"].includes(k)) ||
+      !Object.keys(value).every(k => common.includes(k) || (value.synthetic === true && (k === "synthetic" || Object.hasOwn(synthetic, k)))) ||
       ("sessionId" in value && !matches("uuid",value.sessionId)) ||
       (value.activeTurn != null && !matches("uuid",value.activeTurn)) ||
       (value.outcome != null && value.outcome !== "none" && !matches("outcome",value.outcome)) ||
+      ("revision" in value && !matches("index", value.revision)) ||
+      !Object.entries(synthetic).every(([key, rule]) => !(key in value) || matches(rule, value[key])) ||
       ("degraded" in value && typeof value.degraded !== "boolean")) throw Error("Invalid runtime status");
   return value as Status;
 }

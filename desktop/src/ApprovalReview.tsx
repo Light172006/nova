@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Icon } from "./Icon";
 import type { ApprovalPreview } from "./state";
 
-export function ApprovalReview({ preview, deny }: { preview: ApprovalPreview; deny: () => void }) {
+export function ApprovalReview({ preview, deny, busy }: { preview: ApprovalPreview; deny: () => void; busy?: boolean }) {
   const denyButton = useRef<HTMLButtonElement>(null);
   const pending = preview.validity === "pending";
   useEffect(() => {
@@ -14,7 +14,7 @@ export function ApprovalReview({ preview, deny }: { preview: ApprovalPreview; de
   return <section className="approval" aria-labelledby="approval-title">
     <div className="approval-heading">
       <h2 id="approval-title"><Icon name="permissions" size={17} />Operation review</h2>
-      <span className="approval-badge">{pending ? "Synthetic preview" : "Expired fixture"}</span>
+      <span className="approval-badge">{preview.native ? "Pending review" : pending ? "Synthetic preview" : "Expired fixture"}</span>
     </div>
     <dl>
       <div><dt>Category</dt><dd className="stage-value">{preview.category}</dd></div>
@@ -27,7 +27,7 @@ export function ApprovalReview({ preview, deny }: { preview: ApprovalPreview; de
     </details>}
     <div className="approval-actions">
       <span id="confirmation-help">{pending ? "Trusted native confirmation required" : "This request has been invalidated"}</span>
-      <button className="text-button deny-button" type="button" ref={denyButton} onClick={deny}>Deny</button>
+      <button className="text-button deny-button" type="button" ref={denyButton} disabled={busy} onClick={deny}>Deny</button>
       <button className="text-button" type="button" aria-describedby="confirmation-help" disabled>{preview.action}</button>
     </div>
   </section>;

@@ -108,17 +108,7 @@
   "event": {
     "phase.changed": {
       "phase": "phase",
-      "stage": [
-        "routing",
-        "generation",
-        "review",
-        "execution",
-        "stopping",
-        "research",
-        "recall",
-        "transcription",
-        "playback"
-      ],
+      "stage": "stage",
       "canCancel": "bool",
       "progress?": "ratio"
     },
@@ -130,12 +120,7 @@
     "approval.required": {
       "approvalId": "id",
       "revision": "id",
-      "category": [
-        "automation",
-        "coding",
-        "profile",
-        "outbound"
-      ],
+      "category": "approvalCategory",
       "preview": "chunk",
       "page": "index",
       "pages": "positive",
@@ -148,12 +133,7 @@
     },
     "turn.ended": {
       "outcome": "outcome",
-      "reason?": [
-        "partial",
-        "dispatched",
-        "interrupted",
-        "internal"
-      ]
+      "reason?": "terminalReason"
     },
     "settings.snapshot": "settings",
     "settings.applied": "settings",
@@ -232,18 +212,31 @@
       },
       "activeTurn?": "uuid",
       "nextChunk?": "index",
+      "stage?": "stage",
+      "canCancel?": "bool",
+      "provisional?": "text",
+      "approval?": "pendingApproval",
       "visible?": "answer",
       "revision": "id",
       "lastSequence": "positive",
       "error?": "fault",
       "lastTurn?": {
         "turnId": "uuid",
-        "outcome": "outcome"
+        "outcome": "outcome",
+        "reason?": "terminalReason"
       }
     },
     "runtime.fault": "fault"
   },
   "types": {
+    "stage": ["routing", "generation", "review", "execution", "stopping", "research", "recall", "transcription", "playback"],
+    "terminalReason": ["partial", "dispatched", "interrupted", "internal"],
+    "pendingApproval": {
+      "approvalId": "id",
+      "revision": "id",
+      "category": "approvalCategory"
+    },
+    "approvalCategory": ["automation", "coding", "profile", "outbound"],
     "phase": [
       "booting",
       "idle",
