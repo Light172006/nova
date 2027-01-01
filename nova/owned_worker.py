@@ -9,6 +9,7 @@ import socket
 import struct
 import sys
 import time
+from contextlib import ExitStack
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -159,6 +160,8 @@ def worker(client, listener, status, smoke):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(.1)
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        version = "unrecognized"
     items = request(client, listener, "tags")["models"]
     installed = next((item for item in items if item.get("name") == model), None)
     if not installed or not re.fullmatch(r"[a-f0-9]{64}", installed.get("digest", "")):
@@ -184,10 +187,7 @@ def worker(client, listener, status, smoke):
     temp = status.with_suffix(".tmp")
     temp.write_text(json.dumps(proof), encoding="utf-8")
     temp.replace(status)
-    # This milestone intentionally has no application worker protocol.
-    while True:
-        time.sleep(.25)
-        listener()
+    return settings
 
 
 def main():
@@ -195,7 +195,7 @@ def main():
     if action == "prepare":
         snapshot(*(Path(arg) for arg in args))
         return
-    pid, port, result, smoke = args
+    pid, port, result, smoke, *handles = args
     listener = OwnedListener(int(pid), int(port))
     scope = _owned_endpoint.set(listener)
     try:
@@ -212,7 +212,18 @@ def main():
                         json.dumps(diagnostic), encoding="utf-8")
                     raise
             else:
-                worker(client, listener, Path(result), smoke == "1")
+                from desktop.worker.auth import connect
+                from desktop.worker.runtime import Runtime
+                from .session import desktop_session
+
+                with ExitStack() as stack:
+                    session, reader, writer = connect(stack, handles)
+
+                    def initialize(runtime):
+                        settings = worker(client, listener, Path(result), smoke == "1")
+                        return desktop_session(settings, runtime.await_review)
+
+                    Runtime(session).serve(reader, writer, initialize, health=listener)
     finally:
         _owned_endpoint.reset(scope)
         listener.close()

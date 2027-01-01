@@ -15,6 +15,7 @@ from .recall import (
     strong_matches,
 )
 from .settings import ROOT
+from .turn import current
 
 PERSONA = ROOT / "agents" / "chat" / "persona_prompt_v2.txt"
 GREETING = "At your service sir."
@@ -191,6 +192,8 @@ class ChatSession:
             )
 
         # Commit only successful turns. Recall never enters either history.
+        if turn := current.get():
+            turn.commit()
         self._topic = topic
         if self.memory is not None:
             timestamp = datetime.now(timezone.utc).isoformat()

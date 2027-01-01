@@ -1,9 +1,13 @@
+use crate::bridge::{Bridge, Link};
 use std::{
     collections::BTreeMap,
     ffi::{c_void, OsStr, OsString},
-    fs, io, mem,
+    fs,
+    fs::File,
+    io, mem,
     net::{Ipv4Addr, TcpListener},
     os::windows::ffi::OsStrExt,
+    os::windows::io::{AsRawHandle, FromRawHandle},
     path::{Path, PathBuf},
     ptr,
     sync::{
@@ -21,7 +25,7 @@ use windows_sys::Win32::{
     NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     },
-    System::{JobObjects::*, Threading::*},
+    System::{JobObjects::*, Pipes::CreatePipe, Threading::*},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{PostMessageW, WM_CLOSE, WM_ENDSESSION, WM_NCDESTROY},
@@ -32,9 +36,9 @@ use windows_sys::Win32::{
 pub struct Lifecycle(Arc<Mutex<Option<Service>>>);
 
 impl Lifecycle {
-    pub fn start(&self, root: PathBuf, smoke: bool) {
+    pub fn start(&self, root: PathBuf, smoke: bool, bridge: Bridge) {
         *self.0.lock().unwrap_or_else(|error| error.into_inner()) =
-            Some(Service::start(root, smoke));
+            Some(Service::start(root, smoke, bridge));
     }
 
     pub fn stop(&self) {
@@ -198,6 +202,7 @@ impl Job {
         root: &Path,
         args: &[&OsStr],
         overrides: &[(&str, &OsStr)],
+        handles: &[HANDLE],
     ) -> io::Result<Child> {
         let mut command = quoted(exe.as_os_str());
         for arg in args {
@@ -233,10 +238,11 @@ impl Job {
             // Assign at process creation. This also closes the orphan window if
             // the host is forcibly terminated before it can resume the child.
             let mut size = 0;
-            InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+            let count = if handles.is_empty() { 1 } else { 2 };
+            InitializeProcThreadAttributeList(ptr::null_mut(), count, 0, &mut size);
             let mut storage = vec![0usize; size.div_ceil(mem::size_of::<usize>())];
             let list = storage.as_mut_ptr().cast();
-            check(InitializeProcThreadAttributeList(list, 1, 0, &mut size))?;
+            check(InitializeProcThreadAttributeList(list, count, 0, &mut size))?;
             struct Attributes(LPPROC_THREAD_ATTRIBUTE_LIST);
             impl Drop for Attributes {
                 fn drop(&mut self) {
@@ -256,16 +262,30 @@ impl Job {
                 ptr::null_mut(),
                 ptr::null_mut(),
             ))?;
+            if !handles.is_empty() {
+                check(UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handles.as_ptr().cast(),
+                    mem::size_of_val(handles),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                ))?;
+            }
             let mut startup: STARTUPINFOEXW = mem::zeroed();
             startup.StartupInfo.cb = mem::size_of::<STARTUPINFOEXW>() as u32;
             startup.lpAttributeList = list;
             let mut process: PROCESS_INFORMATION = mem::zeroed();
+            let security =
+                crate::instance_windows::ProcessSecurity::current().map_err(io::Error::other)?;
+            let attrs = security.attributes();
             check(CreateProcessW(
                 wide(exe.as_os_str()).as_ptr(),
                 command.as_mut_ptr(),
-                ptr::null(),
-                ptr::null(),
-                0,
+                &attrs,
+                &attrs,
+                i32::from(!handles.is_empty()),
                 CREATE_SUSPENDED
                     | CREATE_NO_WINDOW
                     | EXTENDED_STARTUPINFO_PRESENT
@@ -281,7 +301,9 @@ impl Job {
                 pid: process.dwProcessId,
             };
             let mut assigned = 0;
-            if IsProcessInJob(child.handle.0, job, &mut assigned) == 0
+            if security.verify(child.handle.0).is_err()
+                || security.verify(thread.0).is_err()
+                || IsProcessInJob(child.handle.0, job, &mut assigned) == 0
                 || assigned == 0
                 || ResumeThread(thread.0) != 1
             {
@@ -352,11 +374,12 @@ pub struct Service {
 }
 
 impl Service {
-    pub fn start(root: PathBuf, smoke: bool) -> Self {
+    pub fn start(root: PathBuf, smoke: bool, bridge: Bridge) -> Self {
         let closing = Arc::new(AtomicBool::new(false));
         let signal = closing.clone();
         let thread = thread::spawn(move || {
-            if let Err(error) = supervise(&root, &signal, smoke) {
+            if let Err(error) = supervise(&root, &signal, smoke, &bridge) {
+                bridge.fault();
                 if !signal.load(Ordering::Acquire) {
                     eprintln!("NOVA owned service: {error}");
                     let _ = fs::write(
@@ -414,11 +437,16 @@ fn executable(name: &str, variable: &str, fallback: PathBuf) -> io::Result<PathB
     ))
 }
 
-fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
+fn supervise(root: &Path, closing: &AtomicBool, smoke: bool, bridge: &Bridge) -> io::Result<()> {
     let cache = root.join("desktop/.cache");
     fs::create_dir_all(&cache)?;
     let status = cache.join("owned-status.json");
-    for name in ["owned-cleanup.json", "owned-unload.json", "owned-pids.txt"] {
+    for name in [
+        "owned-cleanup.json",
+        "owned-unload.json",
+        "owned-pids.txt",
+        "protocol-status",
+    ] {
         match fs::remove_file(cache.join(name)) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -442,7 +470,7 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
     if !source.is_absolute() || source == models {
         return Err(io::Error::other("Invalid installed model source"));
     }
-    let python_worker = |job: &Job, mode: &str, tail: &[&OsStr]| {
+    let python_worker = |job: &Job, mode: &str, tail: &[&OsStr], handles: &[HANDLE]| {
         let mut args = vec![
             OsStr::new("-E"),
             OsStr::new("-m"),
@@ -450,10 +478,20 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
             OsStr::new(mode),
         ];
         args.extend_from_slice(tail);
-        job.spawn(&python, root, &args, &[])
+        let numbers: Vec<_> = handles
+            .iter()
+            .map(|h| OsString::from((*h as usize).to_string()))
+            .collect();
+        args.extend(numbers.iter().map(|n| n.as_os_str()));
+        job.spawn(&python, root, &args, &[], handles)
     };
     let job = Job::new()?;
-    let prepare = python_worker(&job, "prepare", &[source.as_os_str(), models.as_os_str()])?;
+    let prepare = python_worker(
+        &job,
+        "prepare",
+        &[source.as_os_str(), models.as_os_str()],
+        &[],
+    )?;
     if !wait(&prepare, closing, Duration::from_secs(90)) {
         job.terminate();
         return Err(io::Error::other(
@@ -473,6 +511,7 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
             &models,
             closing,
             smoke,
+            bridge,
             &python_worker,
         )? {
             return Ok(());
@@ -481,6 +520,21 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool) -> io::Result<()> {
     Err(io::Error::other(
         "Owned Ollama port collided on three startup attempts",
     ))
+}
+
+fn pipe(child_reads: bool) -> io::Result<(File, File)> {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    unsafe {
+        let (mut r, mut w) = (ptr::null_mut(), ptr::null_mut());
+        check(CreatePipe(&mut r, &mut w, ptr::null(), 65536))?;
+        let pair = (File::from_raw_handle(r), File::from_raw_handle(w));
+        check(SetHandleInformation(
+            if child_reads { r } else { w },
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        ))?;
+        Ok(pair)
+    }
 }
 
 // True means an observed foreign listener won the bind handoff. The old
@@ -493,7 +547,8 @@ fn serve_attempt(
     models: &Path,
     closing: &AtomicBool,
     smoke: bool,
-    python_worker: &impl Fn(&Job, &str, &[&OsStr]) -> io::Result<Child>,
+    bridge: &Bridge,
+    python_worker: &impl Fn(&Job, &str, &[&OsStr], &[HANDLE]) -> io::Result<Child>,
 ) -> io::Result<bool> {
     let job = Job::new()?;
     let reservation = (0..8)
@@ -519,6 +574,7 @@ fn serve_attempt(
             ("OLLAMA_NO_CLOUD", OsStr::new("1")),
             ("OLLAMA_NOPRUNE", OsStr::new("1")),
         ],
+        &[],
     )?;
     let pid = server.pid.to_string();
     let port_arg = port.to_string();
@@ -528,24 +584,52 @@ fn serve_attempt(
         status.as_os_str(),
         OsStr::new(if smoke { "1" } else { "0" }),
     ];
-    let worker = python_worker(&job, "serve", &args)?;
+    let (bootstrap, boot) = pipe(true)?;
+    let (commands, writer) = pipe(true)?;
+    let (reader, events) = pipe(false)?;
+    let worker = python_worker(
+        &job,
+        "serve",
+        &args,
+        &[
+            bootstrap.as_raw_handle(),
+            commands.as_raw_handle(),
+            events.as_raw_handle(),
+        ],
+    )?;
+    drop((bootstrap, commands, events));
+    let mut link = Link::start(boot, reader, writer, bridge.clone(), smoke);
     let startup = Instant::now();
-    let mut ready = false;
+    let mut authenticated_at = None;
     let mut last_pids = Vec::new();
     let mut collision = false;
+    let mut announced = false;
     while !closing.load(Ordering::Acquire) {
-        if !ready && fs::read_to_string(&status).is_ok_and(|s| s.contains(r#""state": "ready""#)) {
-            ready = true;
-        }
-        if !ready && foreign_listener(port, server.pid).unwrap_or(false) {
+        if !link.ready && foreign_listener(port, server.pid).unwrap_or(false) {
             collision = true;
             break;
         }
         if !worker.running()
             || !server.running()
-            || (!ready && startup.elapsed() > Duration::from_secs(105))
+            || link.tick(startup).is_err()
+            || (!link.ready
+                && authenticated_at.is_some_and(|t: Instant| t.elapsed() > Duration::from_secs(90)))
         {
             break;
+        }
+        if link.authenticated() {
+            authenticated_at.get_or_insert_with(Instant::now);
+        }
+        if !announced && link.ready && (!smoke || link.checked) {
+            let _ = fs::write(
+                cache.join("protocol-status"),
+                if smoke {
+                    "synthetic completed"
+                } else {
+                    "authenticated ready"
+                },
+            );
+            announced = true;
         }
         if let Ok(pids) = job.pids() {
             if pids != last_pids {
@@ -559,14 +643,21 @@ fn serve_attempt(
                 last_pids = pids;
             }
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(40));
     }
     let normal = closing.load(Ordering::Acquire);
+    if normal {
+        link.shutdown();
+        wait(&worker, &AtomicBool::new(false), Duration::from_millis(500));
+    } else if !collision {
+        bridge.fault()
+    }
+    drop(link);
     worker.stop();
     let unloaded = !collision
         && server.running()
-        && python_worker(&job, "unload", &args)
-            .is_ok_and(|child| wait(&child, &AtomicBool::new(false), Duration::from_secs(6)));
+        && python_worker(&job, "unload", &args, &[])
+            .is_ok_and(|child| wait(&child, &AtomicBool::new(false), Duration::from_millis(4900)));
     job.terminate();
     let empty = job.pids().is_ok_and(|pids| pids.is_empty());
     let _ = fs::write(
@@ -586,4 +677,150 @@ fn serve_attempt(
     }
     fs::write(status, r#"{"state":"stopped"}"#)?;
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    #[test]
+    fn native_control_during_blocked_generation() {
+        use crate::protocol::{authenticate, read, valid, write};
+        use serde_json::{json, Value};
+        use uuid::Uuid;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let exe = executable(
+            "python.exe",
+            "NOVA_PYTHON_EXE",
+            root.join(".venv/Scripts/python.exe"),
+        )
+        .unwrap();
+        let job = Job::new().unwrap();
+        let (bootstrap, mut boot) = pipe(true).unwrap();
+        let (commands, mut writer) = pipe(true).unwrap();
+        let (mut reader, events) = pipe(false).unwrap();
+        let handles = [
+            bootstrap.as_raw_handle(),
+            commands.as_raw_handle(),
+            events.as_raw_handle(),
+        ];
+        let values = handles.map(|h| OsString::from((h as usize).to_string()));
+        let script = include_str!("../../../tests/fixtures/worker_pipe.py");
+        let worker = job
+            .spawn(
+                &exe,
+                root,
+                &[
+                    OsStr::new("-E"),
+                    OsStr::new("-c"),
+                    OsStr::new(script),
+                    &values[0],
+                    &values[1],
+                    &values[2],
+                ],
+                &[],
+                &handles,
+            )
+            .unwrap();
+        drop((bootstrap, commands, events));
+        let test = thread::spawn(move || {
+            let session = Uuid::new_v4().to_string();
+            let turn = Uuid::new_v4().to_string();
+            authenticate(&mut boot, &mut reader, &mut writer, &session).unwrap();
+            let mut seq = 0;
+            let mut receive = || {
+                let v = read(&mut reader).unwrap();
+                assert!(valid(&v));
+                assert_eq!(v["sessionId"], session);
+                assert!(!v.to_string().contains("CANARY"));
+                if v["kind"] == "event" {
+                    seq += 1;
+                    assert_eq!(v["sequence"], seq);
+                }
+                v
+            };
+            let command = |name: &str, payload: Value| {
+                let mut v = json!({"kind":"command","version":1,"name":name,"sessionId":session,"payload":payload,"id":Uuid::new_v4().to_string()});
+                if matches!(name, "submit" | "turn.cancel") {
+                    v["turnId"] = json!(turn)
+                }
+                assert!(valid(&v));
+                v
+            };
+            assert_eq!(receive()["payload"]["phase"], "booting");
+            assert_eq!(receive()["payload"]["phase"], "idle");
+            let submit = command(
+                "submit",
+                json!({"mode":"chat","origin":"desktop","text":"Synthetic test"}),
+            );
+            write(&mut writer, &submit).unwrap();
+            assert_eq!(receive()["name"], "accepted");
+            assert_eq!(receive()["payload"]["stage"], "routing");
+            assert_eq!(receive()["payload"]["stage"], "generation");
+            write(&mut writer, &submit).unwrap();
+            assert_eq!(receive()["payload"]["code"], "duplicate");
+            write(&mut writer, &command("snapshot", json!({"refresh":false}))).unwrap();
+            assert_eq!(receive()["name"], "accepted");
+            assert_eq!(receive()["payload"]["activeTurn"], turn);
+            let start = Instant::now();
+            write(&mut writer, &command("turn.cancel", json!({}))).unwrap();
+            assert_eq!(receive()["name"], "accepted");
+            let ack = start.elapsed();
+            assert_eq!(receive()["payload"]["stage"], "stopping");
+            let ended = receive();
+            assert_eq!(ended["name"], "turn.ended");
+            assert_eq!(ended["payload"]["outcome"], "cancelled");
+            println!(
+                "Native cancel acknowledgement {ack:?}, terminal {:?}",
+                start.elapsed()
+            );
+            write(&mut writer, &command("shutdown", json!({}))).unwrap();
+            assert_eq!(receive()["name"], "accepted");
+        });
+        let ok = wait(&worker, &AtomicBool::new(false), Duration::from_secs(12));
+        if !ok {
+            job.terminate()
+        }
+        test.join().unwrap();
+        assert!(ok);
+    }
+
+    #[test]
+    fn allowlist_excludes_an_unrelated_inheritable_pipe() {
+        let job = Job::new().unwrap();
+        let (mut reader, child_out) = pipe(false).unwrap();
+        let (_other, unrelated) = pipe(false).unwrap();
+        let exe = executable("python.exe", "NOVA_PYTHON_EXE", PathBuf::new()).unwrap();
+        let script = format!(
+            r#"import ctypes,os,msvcrt
+k=ctypes.windll.kernel32
+assert k.GetFileType({})!=3
+fd=msvcrt.open_osfhandle({},os.O_WRONLY|os.O_BINARY)
+os.write(fd,b'ok')"#,
+            unrelated.as_raw_handle() as usize,
+            child_out.as_raw_handle() as usize
+        );
+        let child = job
+            .spawn(
+                &exe,
+                &std::env::current_dir().unwrap(),
+                &[OsStr::new("-E"), OsStr::new("-c"), OsStr::new(&script)],
+                &[],
+                &[child_out.as_raw_handle()],
+            )
+            .unwrap();
+        drop(child_out);
+        assert!(wait(
+            &child,
+            &AtomicBool::new(false),
+            Duration::from_secs(5)
+        ));
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"ok");
+    }
 }

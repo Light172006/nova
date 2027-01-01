@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Exe)
+param([Parameter(Mandatory=$true)][string]$Exe, [switch]$DenialOnly, [switch]$WaitForFocus)
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 Add-Type @'
@@ -14,6 +14,7 @@ public static class NovaInstanceTest {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
     [StructLayout(LayoutKind.Sequential)] struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr descriptor; public int inherit; }
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s, uint revision, out IntPtr descriptor, IntPtr size);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateMutex(ref SECURITY_ATTRIBUTES attributes, bool initial, string name);
@@ -83,7 +84,8 @@ function Close-Window($process, [IntPtr]$window) {
         throw "Process $($process.Id) did not close"
     }
 }
-function Start-Nova { Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru }
+Add-Type -Path (Join-Path $PSScriptRoot 'fixtures/ReleaseLauncher.cs')
+function Start-Nova { [ReleaseLauncher]::Start($Exe, (Split-Path $Exe)) }
 if (Get-Process nova-desktop -ErrorAction SilentlyContinue) { throw 'Close existing NOVA instances before running this test.' }
 
 $script:focusDenied = 0
@@ -104,6 +106,67 @@ function Test-Activation($second, $window, $label) {
         throw "$label did not restore and focus primary"
     }
     Write-Output "PASS $label restore and focus"
+}
+
+# Keep a disposable foreground window active during a duplicate launch.
+# LSFW_LOCK is scoped to the foreground app. Always unlock before teardown.
+if ($DenialOnly) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $form = New-Object Windows.Forms.Form
+    $form.Text = 'NOVA foreground denial fixture'
+    $primary = Start-Nova
+    try {
+        $window = Wait-Window $primary
+        $form.Show()
+        $form.Activate()
+        [Windows.Forms.Application]::DoEvents()
+        if ($WaitForFocus) {
+            $deadline = [DateTime]::UtcNow.AddSeconds(120)
+            while ([NovaInstanceTest]::GetForegroundWindow() -ne $form.Handle -and [DateTime]::UtcNow -lt $deadline) {
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 50
+            }
+        }
+        if ([NovaInstanceTest]::GetForegroundWindow() -ne $form.Handle -or
+            ![NovaInstanceTest]::LockSetForegroundWindow(1)) { throw 'Fixture could not obtain foreground lock' }
+        try {
+            $duplicate = Start-Nova
+            for ($i = 0; $i -lt 100; $i++) {
+                [Windows.Forms.Application]::DoEvents()
+                $duplicate.Refresh()
+                if ($duplicate.HasExited -or $duplicate.MainWindowHandle -ne [IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 50
+            }
+            if ($duplicate.HasExited -or $duplicate.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No denial dialog' }
+            $dialog = $duplicate.MainWindowHandle
+            $message = Window-Text $dialog
+            if ($message -notmatch 'Windows did not allow it to receive focus' -or
+                [NovaInstanceTest]::GetForegroundWindow() -eq $window) { throw "Unexpected denial result $message" }
+            Write-Output "Observed denial dialog for PID $($duplicate.Id), owner PID $($primary.Id)"
+            [void][NovaInstanceTest]::LockSetForegroundWindow(2)
+            [void][NovaInstanceTest]::PostMessage($dialog, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+            for ($i = 0; $i -lt 100 -and !$duplicate.HasExited; $i++) {
+                [Windows.Forms.Application]::DoEvents()
+                Start-Sleep -Milliseconds 50
+            }
+            if (!$duplicate.HasExited) { throw 'Denial dialog did not close' }
+            $primary.Refresh()
+            if ($duplicate.ExitCode -eq 0 -or $primary.HasExited -or $primary.MainWindowHandle -ne $window) {
+                throw 'Ownership changed during denial'
+            }
+            Write-Output 'PASS Windows denied foreground, duplicate explained denial and original owner survived'
+        } finally {
+            [void][NovaInstanceTest]::LockSetForegroundWindow(2)
+            if ($duplicate -and !$duplicate.HasExited -and $duplicate.MainWindowHandle -ne [IntPtr]::Zero) {
+                Close-Window $duplicate $duplicate.MainWindowHandle
+            }
+        }
+    } finally {
+        $form.Close()
+        $form.Dispose()
+        if (!$primary.HasExited -and $window) { Close-Window $primary $window }
+    }
+    exit 0
 }
 
 # Same-session restore and focus.
@@ -128,7 +191,7 @@ $primary = Start-Nova
 try {
     $window = Wait-Window $primary
     [void][NovaInstanceTest]::ShowWindow($window, 6)
-    $second = Start-Process -FilePath $copy -WorkingDirectory $copyDirectory -PassThru
+    $second = [ReleaseLauncher]::Start($copy, $copyDirectory)
     Test-Activation $second $window 'identical copy in path with spaces'
 } finally {
     if ($second -and -not $second.HasExited) {
@@ -149,7 +212,7 @@ try { $stream.Write([byte[]](0x4e,0x4f,0x56,0x41), 0, 4) } finally { $stream.Dis
 $primary = Start-Nova
 try {
     $window = Wait-Window $primary
-    $second = Start-Process -FilePath $copy -WorkingDirectory $copyDirectory -PassThru
+    $second = [ReleaseLauncher]::Start($copy, $copyDirectory)
     $dialog = Wait-Window $second
     $message = Window-Text $dialog
     if ($message -notmatch 'executable differs') { throw "Unexpected different-build response: $message" }

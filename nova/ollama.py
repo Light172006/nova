@@ -15,6 +15,7 @@ import httpx
 
 from .contracts import Message
 from .settings import Settings
+from .turn import checkpoint, current
 
 
 class ModelError(RuntimeError):
@@ -28,6 +29,7 @@ _owned_endpoint: ContextVar[Callable[[], str] | None] = ContextVar("owned_ollama
 
 def endpoint_url() -> str:
     """Resolve the scoped desktop endpoint, or the existing CLI loopback default."""
+    checkpoint()
     owned = _owned_endpoint.get()
     return owned() if owned is not None else "http://127.0.0.1:11434"
 
@@ -59,11 +61,12 @@ def _close_local_client(client: httpx.Client) -> None:
 def _interruptible(operation: Callable[[], T]) -> T:
     # A blocked socket read on Windows can defer Ctrl+C. The caller owns and
     # closes the request client when this interruptible wait ends.
-    results: Queue[T | Exception] = Queue()
+    results: Queue[T | Exception] = Queue(maxsize=1)
     stopped = Event()
 
     def request():
         try:
+            checkpoint()
             result = operation()
             results.put(result)
         except Exception as exc:
@@ -75,6 +78,7 @@ def _interruptible(operation: Callable[[], T]) -> T:
     Thread(target=context.run, args=(request,), daemon=True).start()
     while True:
         try:
+            checkpoint()
             result = results.get(timeout=0.05)
         except Empty:
             if stopped.is_set() and results.empty():
@@ -99,7 +103,7 @@ def _post(path: str, model: str, *, _client: httpx.Client | None = None, **paylo
     try:
         if _client is not None:
             response = _client.post(url, json=body, follow_redirects=False)
-        elif os.name == "nt" and current_thread() is main_thread():
+        elif current.get() is not None or (os.name == "nt" and current_thread() is main_thread()):
             response = _windows_request(lambda client: client.post(url, json=body))
         else:
             response = httpx.post(
@@ -162,6 +166,7 @@ def _chat_chunks(model: str, *, client: httpx.Client | None = None, **payload):
             if not response.is_success:
                 raise ModelError(f"Ollama returned HTTP {response.status_code}. Check ollama list and the server log.")
             for line in response.iter_lines():
+                checkpoint()
                 if not line:
                     continue
                 chunk = json.loads(line)

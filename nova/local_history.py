@@ -17,6 +17,7 @@ from .contracts import AgentResponse
 from .identity import question_key
 from .journal import Journal
 from .settings import ROOT, Settings
+from .turn import checkpoint
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ class LocalHistory:
     def record(
         self, capability: str, action: str, result: AgentResponse[str]
     ) -> AgentResponse[str]:
+        checkpoint()
         self.record_outcome(capability, action, result.status)
         return result
 
