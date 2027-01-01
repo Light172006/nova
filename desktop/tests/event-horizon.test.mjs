@@ -340,7 +340,7 @@ test("reduced motion is static, forced colors apply, fixture settings stay in me
   }, { reducedMotion: "reduce", forcedColors: "active" });
 });
 
-test("only the original status read can reach the Tauri boundary", async () => {
+test("normal launch and synthetic review keep the status-only Tauri boundary", async () => {
   await app(async page => {
     const runtime = page.getByText("Local worker ready", { exact: true });
     await runtime.first().waitFor();
@@ -364,6 +364,86 @@ test("only the original status read can reach the Tauri boundary", async () => {
     window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       window.novaTestCalls.push([command, args]);
       return { phase: "idle" };
+    } };
+  }));
+});
+
+test("native controls wait for acceptance and display snapshots through Stop and recovery", async () => {
+  await app(async page => {
+    const input = page.getByRole("textbox", { name: "Ask NOVA" });
+    const response = page.getByRole("region", { name: "Response content" });
+    await button(page, "Expand response").click();
+    await input.fill("fictional one");
+    await input.press("Shift+Enter");
+    await input.pressSequentially("two");
+    await input.press("Enter");
+    await page.getByRole("alert").getByText(/documented synthetic/).waitFor();
+    assert.equal(await input.inputValue(), "fictional one\ntwo");
+    assert.match(await response.innerText(), /Previous answer/);
+    assert.ok(await input.evaluate(element => element.getBoundingClientRect().bottom <= innerHeight));
+
+    await input.press("Enter");
+    await page.waitForFunction(() => window.calls.length === 2);
+    assert.match(await response.innerText(), /Previous answer/);
+    assert.equal(await button(page, "Submit").isDisabled(), true);
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => window.accept());
+    await page.getByText("Streaming response").waitFor();
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await button(page, "Copy response").isDisabled(), true);
+    assert.equal(await page.evaluate(() => window.calls.length), 2);
+
+    await page.evaluate(() => window.advance({
+      phase: "idle", activeTurn: null, outcome: "completed", provisional: undefined, canCancel: false,
+      visible: { status: "partial", result: "Final <img src=canary> https://example.invalid", needs_followup: true },
+    }));
+    await response.getByText("Partial result").waitFor();
+    assert.doesNotMatch(await response.innerText(), /Streaming response|Provisional/);
+    assert.equal(await response.locator("img,a").count(), 0);
+    assert.equal(await response.getByText("Follow-up requested").count(), 1);
+
+    await page.evaluate(() => window.turn());
+    await page.getByText("Streaming response").waitFor();
+    await button(page, "Stop").click();
+    await page.getByText("Stop requested…", { exact: true }).first().waitFor();
+    assert.equal(await page.getByText("Streaming response").count(), 0);
+    assert.equal(await response.isVisible(), true);
+    await page.evaluate(() => window.stopped());
+    await page.getByText("Turn cancelled", { exact: true }).first().waitFor();
+
+    await page.evaluate(() => window.advance({ phase: "reloading", outcome: "unknown", canSubmit: false }));
+    await page.getByText("Restarting the local worker", { exact: true }).first().waitFor();
+    await page.evaluate(() => window.advance({ phase: "idle", canSubmit: true, sessionId: "aaaaaaaa-0000-4000-8000-000000000000" }));
+    await page.getByText(/Turn outcome unknown/).first().waitFor();
+    assert.equal(await input.isEnabled(), true);
+    assert.deepEqual(await page.evaluate(() => window.calls.map(([, args]) => args.command)), ["submit", "submit", "turn.cancel"]);
+
+    await page.evaluate(() => window.advance({ phase: "error", sessionId: undefined, outcome: "none", canSubmit: false, canRestart: true }));
+    await button(page, "Retry worker").click();
+    await page.getByText("Restarting the local worker", { exact: true }).first().waitFor();
+    assert.deepEqual(await page.evaluate(() => window.calls.at(-1)[1]), { command: "runtime.retry", version: 1 });
+  }, { viewport: { width: 960, height: 518 } }, page => page.addInitScript(() => {
+    window.isTauri = true;
+    window.calls = [];
+    let snapshot = { phase: "idle", revision: 1, synthetic: true, canSubmit: true,
+      sessionId: "bbbbbbbb-0000-4000-8000-000000000000",
+      visible: { status: "success", result: "Previous answer\n\n".repeat(24), needs_followup: false } };
+    window.advance = changes => {
+      snapshot = { ...snapshot, ...changes, revision: snapshot.revision + 1 };
+      return JSON.parse(JSON.stringify(snapshot));
+    };
+    window.turn = () => window.advance({ phase: "thinking", stage: "generation", canCancel: true,
+      activeTurn: "cccccccc-0000-4000-8000-000000000000", visible: undefined, provisional: "Provisional" });
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+      if (command === "runtime_snapshot") return JSON.parse(JSON.stringify(snapshot));
+      window.calls.push([command, args]);
+      if (window.calls.length === 1) throw "restricted_input";
+      if (args.command === "runtime.retry") return window.advance({ phase: "reloading", canRestart: undefined });
+      return new Promise(resolve => {
+        if (args.command === "submit") window.accept = () => resolve(window.turn());
+        else window.stopped = () => resolve(window.advance({ phase: "idle", activeTurn: null,
+          stage: undefined, canCancel: false, outcome: "cancelled", provisional: undefined }));
+      });
     } };
   }));
 });

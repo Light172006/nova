@@ -7,10 +7,16 @@ from threading import Condition, Thread
 from time import monotonic
 from uuid import uuid4
 
-from desktop.protocol import read, validate, write
+from desktop.protocol import SPEC, matches, read, validate, write
 from nova.authorization import Decision
+from nova.ollama import ModelError
 from nova.session import Origin, ReviewWait
-from nova.turn import Turn
+from nova.turn import Interrupted, Turn
+
+
+CHUNK_BYTES = SPEC["limits"]["chunk"]
+ANSWER_BYTES = SPEC["limits"]["text"]
+DELTA_INTERVAL = 0.04
 
 
 def utc(seconds=None):
@@ -39,6 +45,7 @@ class Runtime:
         self.turn_ids = deque(maxlen=1024)
         self.sequence = 0
         self.phase = "booting"
+        self.stage = None
         self.controller = None
         self.turn = None
         self.turn_id = None
@@ -48,11 +55,15 @@ class Runtime:
         self.closing = False
         self.failed = False
         self.chunk = 0
+        self.provisional = bytearray()
+        self.sent_bytes = 0
+        self.flush_at = 0.0
         self.work = None
 
     def stop_turn(self):
         if self.turn:
-            self.turn.cancel()
+            if self.turn.cancel():
+                self.discard_provisional()
         if self.review:
             self.review.done.set()
             self.review = None
@@ -79,7 +90,7 @@ class Runtime:
             if len(self.queue) >= 40 and self.queue[-1]["name"] == name:
                 previous = self.queue[-1]["payload"]
                 merged = previous["text"] + payload["text"]
-                if len(merged.encode()) <= 16384:
+                if len(merged.encode()) <= CHUNK_BYTES:
                     previous["text"] = merged
                     return
             if len(self.queue) >= 48:
@@ -100,6 +111,7 @@ class Runtime:
         )
 
     def snapshot(self):
+        self.flush_deltas()
         data = dict(
             phase=self.phase,
             capabilities=["snapshot", "shutdown"],
@@ -111,6 +123,15 @@ class Runtime:
         if self.turn:
             data["activeTurn"] = self.turn_id
             data["nextChunk"] = self.chunk
+            data["stage"] = self.stage
+            data["canCancel"] = self.stage != "stopping"
+            if self.provisional:
+                data["provisional"] = self.provisional.decode()
+        if self.review and not self.review.done.is_set():
+            review = self.review.pages.review
+            data["approval"] = dict(approvalId=review.approval_id,
+                                    revision=self.review.pages.revision,
+                                    category=review.preview.capability)
         if self.last:
             data["lastTurn"] = self.last
         if self.visible:
@@ -126,12 +147,45 @@ class Runtime:
             self.snapshot()
 
     def phase_event(self, phase, stage):
-        self.phase = phase
+        self.phase, self.stage = phase, stage
         self.event(
             "phase.changed",
             dict(phase=phase, stage=stage, canCancel=stage != "stopping"),
             turn=True,
         )
+
+    def generation(self):
+        with self.changed:
+            self.turn.check()
+            self.phase_event("thinking", "generation")
+
+    def publish(self, text):
+        with self.changed:
+            self.turn.check()
+            data = text.encode()
+            if b"\0" in data or len(self.provisional) + len(data) > ANSWER_BYTES:
+                raise ModelError("The local answer exceeded the display limit. Try a shorter request.")
+            self.provisional.extend(data)
+            if monotonic() >= self.flush_at:
+                self.flush_deltas()
+            self.changed.notify_all()
+
+    def flush_deltas(self):
+        if self.sent_bytes == len(self.provisional):
+            return
+        while self.sent_bytes < len(self.provisional):
+            end = min(self.sent_bytes + CHUNK_BYTES, len(self.provisional))
+            while end < len(self.provisional) and self.provisional[end] & 0xc0 == 0x80:
+                end -= 1
+            text = self.provisional[self.sent_bytes:end].decode()
+            self.event("reply.delta", dict(text=text), turn=True)
+            self.sent_bytes = end
+        self.flush_at = monotonic() + DELTA_INTERVAL
+
+    def discard_provisional(self):
+        self.provisional.clear()
+        self.sent_bytes = 0
+        self.flush_at = 0.0
 
     def page(self, index):
         wait = self.review
@@ -164,6 +218,8 @@ class Runtime:
         decision = wait.wait()
         with self.changed:
             self.review = None
+            if decision is Decision.CANCEL:
+                self.stop_turn()
             self.turn.check()
             if decision is Decision.APPROVE:
                 self.phase_event("executing", "execution")
@@ -224,7 +280,8 @@ class Runtime:
                 }:
                     return respond("invalid_origin")
                 self.turn_ids.append(tid)
-                self.turn_id, self.turn, self.visible, self.chunk = tid, Turn(), None, 0
+                self.turn_id, self.visible, self.chunk = tid, None, 0
+                self.turn = Turn(on_generation=self.generation, on_text=self.publish)
                 respond()
                 self.phase_event("thinking", "routing")
                 self.work = launch(
@@ -235,8 +292,9 @@ class Runtime:
             if tid and tid != self.turn_id:
                 return respond("stale")
             if name == "turn.cancel":
-                if not self.turn.cancel():
+                if not self.turn or not self.turn.cancel():
                     return respond("stale")
+                self.discard_provisional()
                 if self.review:
                     self.review.done.set()
                     self.review = None
@@ -268,13 +326,18 @@ class Runtime:
                 error = wait.resolve(choice)
                 if not error and choice is Decision.CANCEL:
                     self.stop_turn()
-                return respond(error)
+                respond(error)
+                if not error:
+                    self.phase_event("thinking", "stopping" if choice is Decision.CANCEL else "routing")
+                return
             respond("unsupported")
 
     def run_turn(self, text):
         result = None
         try:
             result = self.controller.respond(text, Origin.DESKTOP, turn=self.turn)
+        except Interrupted:
+            pass
         except Exception:
             # Never serialize exception messages, prompts or provider details.
             self.controller.runtime.cancel()
@@ -290,6 +353,8 @@ class Runtime:
     def finish(self, result):
         turn = self.turn
         stopped = turn.stopped.is_set()
+        if result is not None and not matches("answer", result.model_dump()):
+            result = None
         uncertain = turn.effect in ("outcome unknown", "cancelled after dispatch") or (
             stopped and turn.disclosed
         )
@@ -310,13 +375,19 @@ class Runtime:
             outcome = "failed"
         else:
             outcome = "completed"
+            if result.status == "partial":
+                reason = {"reason": "partial"}
         if not stopped and result is not None:
+            if result.status == "success":
+                self.flush_deltas()
             self.visible = result.model_dump()
             self.event("reply.final", self.visible, turn=True)
+        self.discard_provisional()
         self.event("turn.ended", dict(outcome=outcome, **reason), turn=True)
-        self.last = dict(turnId=self.turn_id, outcome=outcome)
+        self.last = dict(turnId=self.turn_id, outcome=outcome, **reason)
         self.turn_id = self.turn = self.review = None
-        self.phase = "shutting_down" if self.closing else "idle"
+        self.stage = None
+        self.phase = "shutting_down" if self.closing else "error" if outcome == "failed" else "idle"
         self.changed.notify_all()
 
     def serve(self, reader, writer, initialize, health=None):
@@ -354,13 +425,15 @@ class Runtime:
         try:
             while True:
                 with self.changed:
-                    self.changed.wait_for(
-                        lambda: (
-                            self.queue
-                            or self.failed
-                            or (self.closing and not self.turn)
-                        )
-                    )
+                    while not (self.queue or self.failed or (self.closing and not self.turn)):
+                        if self.sent_bytes < len(self.provisional):
+                            delay = self.flush_at - monotonic()
+                            if delay <= 0:
+                                self.flush_deltas()
+                                break
+                            self.changed.wait(delay)
+                        else:
+                            self.changed.wait()
                     if self.failed:
                         raise ConnectionError
                     if not self.queue:

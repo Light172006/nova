@@ -378,14 +378,25 @@ impl Service {
         let closing = Arc::new(AtomicBool::new(false));
         let signal = closing.clone();
         let thread = thread::spawn(move || {
-            if let Err(error) = supervise(&root, &signal, smoke, &bridge) {
+            while let Err(error) = supervise(&root, &signal, smoke, &bridge) {
                 bridge.fault();
-                if !signal.load(Ordering::Acquire) {
-                    eprintln!("NOVA owned service: {error}");
-                    let _ = fs::write(
-                        root.join("desktop/.cache/owned-status.json"),
-                        r#"{"state":"failed"}"#,
-                    );
+                if signal.load(Ordering::Acquire) {
+                    break;
+                }
+                eprintln!("NOVA owned service: {error}");
+                let _ = fs::write(
+                    root.join("desktop/.cache/owned-status.json"),
+                    r#"{"state":"failed"}"#,
+                );
+                if !bridge.synthetic() {
+                    break;
+                }
+                bridge.offer_restart();
+                while !bridge.take_restart() {
+                    if signal.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
                 }
             }
         });
@@ -499,11 +510,12 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool, bridge: &Bridge) ->
         ));
     }
     drop(job);
-    for _ in 0..3 {
+    let mut restarted = false;
+    for _ in 0..4 {
         if closing.load(Ordering::Acquire) {
             return Ok(());
         }
-        if !serve_attempt(
+        match serve_attempt(
             root,
             &cache,
             &status,
@@ -514,7 +526,15 @@ fn supervise(root: &Path, closing: &AtomicBool, smoke: bool, bridge: &Bridge) ->
             bridge,
             &python_worker,
         )? {
-            return Ok(());
+            Attempt::Stopped => return Ok(()),
+            Attempt::Collision => (),
+            Attempt::Disconnected if !restarted => {
+                restarted = true;
+                bridge.lifecycle("reloading");
+            }
+            Attempt::Disconnected => {
+                return Err(io::Error::other("Owned worker disconnected again"))
+            }
         }
     }
     Err(io::Error::other(
@@ -537,8 +557,13 @@ fn pipe(child_reads: bool) -> io::Result<(File, File)> {
     }
 }
 
-// True means an observed foreign listener won the bind handoff. The old
-// job is fully drained before the supervisor may try a different port.
+enum Attempt {
+    Stopped,
+    Collision,
+    Disconnected,
+}
+
+// The old job is fully drained before the supervisor may start a new session.
 fn serve_attempt(
     root: &Path,
     cache: &Path,
@@ -549,7 +574,7 @@ fn serve_attempt(
     smoke: bool,
     bridge: &Bridge,
     python_worker: &impl Fn(&Job, &str, &[&OsStr], &[HANDLE]) -> io::Result<Child>,
-) -> io::Result<bool> {
+) -> io::Result<Attempt> {
     let job = Job::new()?;
     let reservation = (0..8)
         .find_map(|_| {
@@ -582,7 +607,13 @@ fn serve_attempt(
         OsStr::new(&pid),
         OsStr::new(&port_arg),
         status.as_os_str(),
-        OsStr::new(if smoke { "1" } else { "0" }),
+        OsStr::new(if smoke {
+            "1"
+        } else if bridge.synthetic() {
+            "synthetic-text"
+        } else {
+            "0"
+        }),
     ];
     let (bootstrap, boot) = pipe(true)?;
     let (commands, writer) = pipe(true)?;
@@ -647,6 +678,7 @@ fn serve_attempt(
     }
     let normal = closing.load(Ordering::Acquire);
     if normal {
+        bridge.lifecycle("shutting_down");
         link.shutdown();
         wait(&worker, &AtomicBool::new(false), Duration::from_millis(500));
     } else if !collision {
@@ -664,19 +696,23 @@ fn serve_attempt(
         cache.join("owned-cleanup.json"),
         format!(r#"{{"unloaded":{unloaded},"job_empty":{empty}}}"#),
     );
+    if !empty {
+        return Err(io::Error::other("Could not drain the owned job"));
+    }
     if collision {
-        if !empty {
-            return Err(io::Error::other("Could not clean up before port retry"));
-        }
-        return Ok(true);
+        return Ok(Attempt::Collision);
     }
     if !normal {
+        if announced && !smoke {
+            fs::write(status, r#"{"state":"reloading"}"#)?;
+            return Ok(Attempt::Disconnected);
+        }
         return Err(io::Error::other(
             "Owned service failed during startup or operation",
         ));
     }
     fs::write(status, r#"{"state":"stopped"}"#)?;
-    Ok(false)
+    Ok(Attempt::Stopped)
 }
 
 #[cfg(test)]

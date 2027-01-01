@@ -266,6 +266,9 @@ def pause():
         data = b"disposable lifecycle model fixture"
         digest = hashlib.sha256(data).hexdigest()
         manifest.write_text(json.dumps({"config": {"digest": f"sha256:{digest}"}, "layers": []}))
+        if mode == "retry":
+            withheld = manifest.with_suffix(".withheld")
+            manifest.rename(withheld)
         (source / "blobs").mkdir()
         (source / "blobs" / f"sha256-{digest}").write_bytes(data)
         env = dict(os.environ, NOVA_TEST_SCENARIO=mode, NOVA_TEST_SECRET="CANARY_DO_NOT_LOG", NOVA_MODEL_SOURCE=str(source),
@@ -311,11 +314,30 @@ def pause():
             trap.bind(("127.0.0.1", 11434))
             trap.listen()
             trap.setblocking(False)
-            args = [str(EXE)] + (["--owned-smoke"] if mode == "protocol" else [])
+            flag = {"protocol": "--owned-smoke", "retry": "--synthetic-text"}.get(mode)
+            args = [str(EXE)] + ([flag] if flag else [])
             host = start_release(args, cwd=root, env=env)
             secondary = None
             try:
                 hwnd = await_value(window, 15)
+                if mode == "retry":
+                    await_value(lambda: observe("failed"), 20)
+                    withheld.rename(manifest)
+                    script = f"""
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$window = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{hwnd.value})
+$match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Retry worker')
+for ($i = 0; $i -lt 150; $i++) {{
+    $button = $window.FindFirst('Descendants', $match)
+    if ($button -and $button.Current.IsEnabled) {{
+        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        exit 0
+    }}
+    Start-Sleep -Milliseconds 100
+}}
+exit 1
+"""
+                    subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=True, timeout=25)
                 port = await_value(port_offered, 20)
                 if mode == "collision":
                     collision.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -347,7 +369,11 @@ def pause():
                     if mode == "worker":
                         target = next(p for p in children if p.pid == proof["worker_pid"])
                         target.kill()
-                        await_value(lambda: observe("failed"), 15)
+                        def recovered():
+                            state = observe("ready")
+                            return state if state and state["worker_pid"] != proof["worker_pid"] else None
+                        replacement = await_value(recovered, 30)
+                        assert listener_pids(replacement["port"]) == {replacement["server_pid"]}
                     elif mode == "duplicate":
                         expected = {proof["worker_pid"], proof["server_pid"]}
                         await_value(lambda: expected <= job_pids(), 5)
@@ -378,6 +404,8 @@ def pause():
                 await_value(lambda: listener_pids(port) == expected, 5)
                 if mode == "collision":
                     await_value(lambda: not listener_pids(proof["port"]), 5)
+                if mode == "worker":
+                    await_value(lambda: not listener_pids(replacement["port"]), 5)
                 cleanup = read_state("owned-cleanup.json")
                 assert cleanup["job_empty"], cleanup
                 for log in cache.iterdir():
@@ -386,10 +414,10 @@ def pause():
                 if mode == "protocol":
                     assert cleanup["unloaded"]
                     assert (root / "requests").read_text().splitlines().count("/api/chat") == 1
-                if mode in {"collision", "warm", "worker", "duplicate", "session-end"}:
+                if mode in {"collision", "warm", "worker", "duplicate", "session-end", "retry"}:
                     assert cleanup["unloaded"], cleanup
                 if mode in {"worker", "duplicate", "session-end"}:
-                    assert (root / "requests").read_text().splitlines().count("/api/generate") == 2
+                    assert (root / "requests").read_text().splitlines().count("/api/generate") == (4 if mode == "worker" else 2)
                 for listener in (trap, collision) if mode == "collision" else (trap,):
                     try:
                         unexpected, _ = listener.accept()

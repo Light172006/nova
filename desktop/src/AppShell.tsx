@@ -8,8 +8,8 @@ import { Icon, NovaMark } from "./Icon";
 import { LatestResponse } from "./LatestResponse";
 import { MissionControl } from "./MissionControl";
 import type { RuntimePhase } from "./protocol";
-import { useRuntimeStatus } from "./runtime-status";
-import { currentRuntime, initialState, loadLayout, panelPresentation, phases, reducer, saveLayout,
+import { useRuntimeCommand, useRuntimeStatus } from "./runtime-status";
+import { canSubmit, currentRuntime, initialState, loadLayout, panelPresentation, phases, reducer, saveLayout,
   type Dispatch, type Panel, type State } from "./state";
 
 const panelNames = { customization: "Customization", mission: "Mission Control" };
@@ -32,7 +32,7 @@ function Header({ state, dispatch, width }: { state: State; dispatch: Dispatch; 
   return <header className="app-header">
     <div className="brand"><NovaMark /><span>NOVA</span></div>
     <div className="header-runtime" data-phase={runtime.phase}>
-      <span className="header-mode">{state.review ? "Review mode" : "Local runtime"}</span>
+      <span className="header-mode">{state.review ? "Review mode" : state.snapshot?.synthetic ? "Synthetic verification" : "Local runtime"}</span>
       <span className="header-health"><span className="status-dot" />{runtime.status}</span>
     </div>
     <div className="header-actions">
@@ -44,6 +44,7 @@ function Header({ state, dispatch, width }: { state: State; dispatch: Dispatch; 
         </select>
       </label>}
       <button className="text-button review-button" type="button" aria-pressed={!!state.review}
+        disabled={!!state.request || !!state.snapshot?.activeTurn}
         aria-label={state.review ? "Exit review mode" : "Enter review mode"} onClick={() => dispatch({ type: "review", enabled: !state.review })}>
         <Icon name="terminal" size={15} /><span>{state.review ? "Exit review" : "Review"}</span>
       </button>
@@ -91,12 +92,25 @@ function EventHorizon({ state, dispatch, systemReduced }: { state: State; dispat
   const runtime = currentRuntime(state);
   const { appearance, expanded } = state;
   const { phase, status, approval, answer } = runtime;
+  const request = useRuntimeCommand(state, dispatch);
+  const restoreAfterDeny = useRef(false);
+  const ready = canSubmit(state);
+  useEffect(() => {
+    if (!ready || !restoreAfterDeny.current) return;
+    restoreAfterDeny.current = false;
+    if (document.activeElement === document.body) document.getElementById("composer-input")?.focus();
+  }, [ready]);
   const deny = () => {
-    dispatch({ type: "deny" });
-    document.getElementById("review-phase")?.focus();
+    if (state.review) {
+      dispatch({ type: "deny" });
+      document.getElementById("review-phase")?.focus();
+    } else {
+      restoreAfterDeny.current = true;
+      void request("approval.deny");
+    }
   };
   return <main className="workspace" id="event-horizon" tabIndex={-1} aria-labelledby="horizon-title"
-    data-expanded={expanded} data-approval={!!approval}>
+    data-expanded={expanded} data-approval={!!approval} data-request-error={!!state.requestError && !state.review}>
     <section className="horizon" aria-labelledby="horizon-title">
       <h1 id="horizon-title">Event Horizon</h1>
       <div className="globe-frame">
@@ -110,15 +124,19 @@ function EventHorizon({ state, dispatch, systemReduced }: { state: State; dispat
     </section>
     <div className="console">
       <div className="sr-only" role="status" aria-atomic="true">
-        {answer && (answer.status === "partial" ? "A partial response is available." :
+        {answer && !answer.provisional && (answer.status === "partial" ? "A partial response is available." :
           answer.status === "error" ? "The response ended with an error." :
           answer.needs_followup ? "Latest response available. A follow-up was requested." : "Latest response available.")}
       </div>
-      {runtime.error && !answer && <p className="runtime-error"><Icon name="alert" />{runtime.error}</p>}
-      {approval && <ApprovalReview preview={approval} deny={deny} />}
-      {(answer || !approval) && <LatestResponse key={answer?.result ?? phase} answer={answer} expanded={expanded}
+      {runtime.error && !answer && <div className="runtime-error"><Icon name="alert" />{runtime.error}
+        {!state.review && state.snapshot?.canRestart && <button className="text-button" type="button" disabled={!!state.request}
+          onClick={() => void request("runtime.retry")}>Retry worker</button>}
+      </div>}
+      {state.requestError && !state.review && <p className="runtime-error" role="alert"><Icon name="alert" />{state.requestError}</p>}
+      {approval && <ApprovalReview preview={approval} deny={deny} busy={!!state.request} />}
+      {(answer || !approval) && <LatestResponse answer={answer} expanded={expanded}
         expand={() => dispatch({ type: "expand" })} />}
-      <Composer state={state} dispatch={dispatch} />
+      <Composer state={state} dispatch={dispatch} submitText={() => void request("submit")} stopTurn={() => void request("turn.cancel")} />
     </div>
   </main>;
 }

@@ -264,6 +264,8 @@ impl ProcessSecurity {
         let path: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut command = wide(if std::env::args_os().any(|a| a == "--owned-smoke") {
             "nova-desktop.exe --private-start --owned-smoke"
+        } else if std::env::args_os().any(|a| a == "--synthetic-text") {
+            "nova-desktop.exe --private-start --synthetic-text"
         } else {
             "nova-desktop.exe --private-start"
         });

@@ -36,6 +36,7 @@ memory/conversational_store/
 *.sqlite3
 
 # IDE & OS files
+/.codex/
 .vscode/
 .idea/
 .DS_Store

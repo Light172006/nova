@@ -1,0 +1,7 @@
+[
+  "Reply with one sentence about a fictional blue moon.",
+  "Write a numbered list of 30 fictional planet names and describe each in one sentence.",
+  "Write a numbered list of 30 fictional planet names.\nDescribe each in one sentence.",
+  "/open nova-synthetic-fixture",
+  "/date"
+]

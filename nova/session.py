@@ -12,16 +12,21 @@ from .orchestrator import Orchestrator, reply
 from .turn import Turn, current
 
 
-def desktop_session(settings, review):
+def desktop_session(settings, review, *, synthetic=False):
     """Until native review and D2 clearance, expose only nonpersistent local work."""
     from .chat import ChatSession
+    from .automation_config import AutomationSettings
     from .models import ModelManager
-    from .settings import Settings
+    from .settings import ROOT, Settings
 
     local = Settings(
         local_model=settings.local_model,
         context_tokens=settings.context_tokens,
         max_new_tokens=settings.max_new_tokens,
+        automation=AutomationSettings(
+            enabled=synthetic,
+            folders={"nova-synthetic-fixture": str(ROOT / "desktop" / "protocol")} if synthetic else {},
+        ),
     )
     runtime = Orchestrator(
         ChatSession(ModelManager(local), persona=None), review_disclosure=review
@@ -110,6 +115,10 @@ class SessionController:
                         self.runtime.cancel()
                         return reply("Native review unavailable.", error=True)
                     return self.runtime.decide_local(pending, decide(pending))
+                # A draft requires a distinct trusted release path.
+                if self.runtime.pending is not None:
+                    self.runtime.cancel()
+                    return reply("Trusted review is required to release a draft.", error=True)
                 return response
             finally:
                 if turn.stopped.is_set():

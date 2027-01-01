@@ -221,7 +221,7 @@ def main():
 
                     def initialize(runtime):
                         settings = worker(client, listener, Path(result), smoke == "1")
-                        return desktop_session(settings, runtime.await_review)
+                        return desktop_session(settings, runtime.await_review, synthetic=smoke == "synthetic-text")
 
                     Runtime(session).serve(reader, writer, initialize, health=listener)
     finally:

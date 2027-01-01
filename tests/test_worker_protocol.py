@@ -176,14 +176,18 @@ def local():
 
 
 def test_control_while_inference_blocked(monkeypatch):
+    from time import perf_counter
+
     runtime = local()
     started, release, closed = Event(), Event(), Event()
+    terminated = []
 
     def receive(req):
         if req.url.path == "/api/show":
             return httpx.Response(200, json={"details": {"family": "synthetic"}})
         started.set()
         assert release.wait(5)
+        terminated.append(perf_counter())
         return httpx.Response(
             200, text='{"message":{"content":"uncommitted"},"done":true}\n'
         )
@@ -215,13 +219,144 @@ def test_control_while_inference_blocked(monkeypatch):
         ]
         runtime.control(command("snapshot", refresh=False))
         assert runtime.queue[-1]["payload"]["activeTurn"] == TID
+        requested = perf_counter()
         runtime.control(command("turn.cancel", TID))
+        acknowledged = perf_counter()
         assert closed.wait(2)
+        assert not records(runtime, "turn.ended")
+        release.set()
         end(runtime, "cancelled")
+        terminal = perf_counter()
+        print("local gated operation", dict(worker_ack_ms=1000*(acknowledged-requested),
+              operation_exit_ms=1000*(terminated[0]-requested), terminal_observed_ms=1000*(terminal-requested)))
         assert not records(runtime, "reply.final") and session.history == before
         session.memory.store_turn.assert_not_called()
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("status", ["success", "partial", "error"])
+def test_only_visible_chat_chunks_and_final_snapshot(monkeypatch, status):
+    runtime = local()
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-credential-canary")
+    lines = [
+        {"message": {"role": "assistant", "thinking": "private reasoning canary", "content": "  Synthetic "}},
+        {"message": {"role": "assistant", "content": "moon.", "tool_calls": [{"raw": "private tool canary"}]}},
+        {"error": "synthetic-credential-canary"} if status == "error" else
+        {"done": True, "done_reason": "length" if status == "partial" else "stop"},
+    ]
+
+    def respond(request):
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"details": {"family": "synthetic"}})
+        return httpx.Response(200, text="\n".join(map(json.dumps, lines)))
+
+    monkeypatch.setattr(ollama, "_new_local_client", lambda: httpx.Client(transport=httpx.MockTransport(respond)))
+    session = runtime.controller.runtime.session
+    runtime.control(submit("/chat synthetic moon"))
+    end(runtime, "failed" if status == "error" else "completed")
+    deltas = records(runtime, "reply.delta")
+    assert [v["payload"]["index"] for v in deltas] == list(range(len(deltas)))
+    assert all(v["turnId"] == TID for v in deltas)
+    assert "".join(v["payload"]["text"] for v in deltas).startswith("  Synthetic ")
+    final, = records(runtime, "reply.final")
+    with runtime.changed:
+        runtime.snapshot()
+    snapshot = runtime.queue[-1]["payload"]
+    assert snapshot["visible"] == final["payload"] and "provisional" not in snapshot
+    assert snapshot["visible"]["status"] == status
+    if status != "error":
+        assert snapshot["visible"]["result"] == "Synthetic moon."
+    if status == "success":
+        assert session.history[-1]["content"] == "Synthetic moon."
+    else:
+        assert not session.history
+    if status == "partial":
+        assert snapshot["lastTurn"]["reason"] == "partial"
+    assert "canary" not in json.dumps(list(runtime.queue))
+
+
+def test_stream_snapshot_carries_ordered_text_and_cancellation_discards_it():
+    runtime = local()
+    published, release = Event(), Event()
+
+    def respond(_):
+        runtime.generation()
+        runtime.publish("first ")
+        runtime.publish("second")
+        published.set()
+        assert release.wait(3)
+        runtime.publish("late")
+
+    runtime.controller.runtime.respond = respond
+    runtime.control(submit())
+    try:
+        assert published.wait(2)
+        runtime.control(command("snapshot", refresh=False))
+        snapshot = runtime.queue[-1]["payload"]
+        assert snapshot["provisional"] == "first second" and snapshot["nextChunk"] in (1, 2)
+        runtime.control(command("turn.cancel", TID))
+        runtime.control(command("snapshot", refresh=False))
+        assert "provisional" not in runtime.queue[-1]["payload"]
+    finally:
+        release.set()
+    end(runtime, "cancelled")
+    assert not records(runtime, "reply.final")
+    assert not any("late" in v["payload"]["text"] for v in records(runtime, "reply.delta"))
+
+
+def test_stop_interrupts_a_blocked_ollama_socket():
+    import socket
+    from time import perf_counter
+
+    runtime = local()
+    observed_eof = []
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(4)
+
+        def server():
+            for path in (b"/api/show", b"/api/chat"):
+                with listener.accept()[0] as peer, peer.makefile("rb") as request:
+                    assert path in request.readline()
+                    headers = {}
+                    for line in iter(request.readline, b"\r\n"):
+                        name, value = line.split(b":", 1)
+                        headers[name.lower()] = value
+                    request.read(int(headers[b"content-length"]))
+                    if path == b"/api/show":
+                        body = b'{"details":{"family":"synthetic"}}'
+                        peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                                     str(len(body)).encode() + b"\r\n\r\n" + body)
+                    else:
+                        peer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+                                     b'{"message":{"content":"visible"}}\n')
+                        peer.settimeout(3)
+                        try:
+                            if peer.recv(1) == b"":
+                                observed_eof.append(perf_counter())
+                        except (TimeoutError, ConnectionError):
+                            pass
+
+        helper = Thread(target=server, daemon=True)
+        helper.start()
+        token = ollama._owned_endpoint.set(lambda: f"http://127.0.0.1:{listener.getsockname()[1]}")
+        try:
+            runtime.control(submit("/chat synthetic socket test"))
+        finally:
+            ollama._owned_endpoint.reset(token)
+        with runtime.changed:
+            assert runtime.changed.wait_for(lambda: records(runtime, "reply.delta"), timeout=4)
+        requested = perf_counter()
+        runtime.control(command("turn.cancel", TID))
+        acknowledged = perf_counter()
+        end(runtime, "cancelled")
+        terminal = perf_counter()
+        helper.join(4)
+        assert observed_eof and observed_eof[0] - requested < 1.5
+        print("local blocked socket", dict(worker_ack_ms=1000*(acknowledged-requested),
+              peer_eof_ms=1000*(observed_eof[0]-requested), terminal_observed_ms=1000*(terminal-requested)))
 
 
 def test_commit_claim_refuses_late_stop():
@@ -416,11 +551,13 @@ def test_stop_across_loopback_transport(monkeypatch, stage):
     runtime.ready(SessionController(core))
     blocked, release = Event(), Event()
     sends = []
+    boundary_exit = []
 
     def gate(name):
         if stage == name:
             blocked.set()
             assert release.wait(5)
+            boundary_exit.append(perf_counter())
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -431,17 +568,17 @@ def test_stop_across_loopback_transport(monkeypatch, stage):
             import ipaddress
 
             begin_dns()
-            socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
             gate("resolve")
+            socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
             return ipaddress.ip_address("192.0.2.1")
 
         class Wire(httpx.BaseTransport):
             def handle_request(self, request):
+                gate("connect")
                 with (
                     socket.create_connection(address, timeout=3) as client,
                     listener.accept()[0] as peer,
                 ):
-                    gate("connect")
                     client.sendall(b"GET / HTTP/1.0\r\n\r\n")
                     sends.append(peer.recv(100))
 
@@ -478,19 +615,17 @@ def test_stop_across_loopback_transport(monkeypatch, stage):
             assert blocked.wait(3)
             start = perf_counter()
             runtime.control(command("turn.cancel", TID))
+            acknowledged = perf_counter()
             runtime.control(command("snapshot", refresh=False))
             assert runtime.queue[-1]["payload"]["activeTurn"] == TID
-            acknowledged = perf_counter()
+            # Keep the native boundary closed after the command has completed.
+            assert not release.wait(.15) and not records(runtime, "turn.ended")
         finally:
             release.set()
         end(runtime, "unknown")
-        print(
-            stage,
-            "cancel + snapshot ms",
-            round(1000 * (acknowledged - start), 3),
-            "released to terminal ms",
-            round(1000 * (perf_counter() - acknowledged), 3),
-        )
+        print(stage, dict(worker_ack_ms=round(1000*(acknowledged-start), 3),
+                         gated_boundary_exit_ms=round(1000*(boundary_exit[0]-start), 3),
+                         terminal_observed_ms=round(1000*(perf_counter()-start), 3)))
         assert len(records(runtime, "approval.required")) == 1
         assert len(sends) == int(stage in ("connect", "read", "close"))
 

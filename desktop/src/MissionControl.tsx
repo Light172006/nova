@@ -75,7 +75,7 @@ export function MissionControl({ state, dispatch }: { state: State; dispatch: Di
   const runtime = currentRuntime(state);
   return <>
     <h2 id="mission-title" className="panel-title"><Icon name="activity" />Mission Control</h2>
-    <p className="panel-source"><span className="status-dot" />{state.review ? "Synthetic data" : "Runtime status only"}</p>
+    <p className="panel-source"><span className="status-dot" />{state.review ? "Synthetic data" : state.snapshot?.synthetic ? "Local worker · Synthetic input" : "Runtime status only"}</p>
     <section className="operation-card" aria-labelledby="operation-title">
       <h3 id="operation-title">Runtime</h3>
       <dl>

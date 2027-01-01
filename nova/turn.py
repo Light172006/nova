@@ -9,12 +9,14 @@ class Interrupted(Exception):
 
 
 class Turn:
-    def __init__(self):
+    def __init__(self, *, on_generation=None, on_text=None):
         self.stopped = Event()
         self._lock = Lock()
         self._committed = False
         self.disclosed = False
         self.effect = None
+        self.on_generation = on_generation
+        self.on_text = on_text
 
     def cancel(self) -> bool:
         with self._lock:
@@ -35,6 +37,8 @@ class Turn:
 
 
 current: ContextVar[Turn | None] = ContextVar("active_turn", default=None)
+# Installed only around ordinary conversation generation, never draft or tool calls.
+answer_text = ContextVar("answer_text", default=None)
 
 
 def checkpoint():
