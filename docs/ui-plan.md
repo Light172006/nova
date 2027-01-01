@@ -264,6 +264,8 @@ Each milestone should be independently reviewable. Use fake providers and inert 
 | 15 | Pretrained wake | Demonstrate local phrase activation, default-off privacy, no self-trigger during speech and clean mic release. Proposed test gate ≥18/20 intended activations in quiet conditions and ≤1 false wake in 8 h representative background audio |
 | 16 | Release rehearsal | Pass the full matrix below, document observed limits and recovery, repeat clean source setup and shutdown. Confirm no installer dependency and no desktop imports in the CLI |
 
+The [Milestone 07 implementation record](desktop-event-horizon.md) documents the static SVG renderer, synthetic review workflow and verification separately from the later WebGL2 renderer.
+
 ## 10. Verification and risk register
 
 ### Test strategy

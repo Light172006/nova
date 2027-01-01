@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "test": "node protocol/types.mjs --check && node --experimental-strip-types protocol/test.mjs",
+    "test:ui": "npm run build && node --test tests/event-horizon.test.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },
@@ -19,6 +20,7 @@
     "@types/react": "19.1.2",
     "@types/react-dom": "19.1.2",
     "@vitejs/plugin-react": "4.4.1",
+    "playwright": "1.65.1",
     "typescript": "5.8.3",
     "vite": "6.3.5"
   }
