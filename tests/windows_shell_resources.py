@@ -8,6 +8,7 @@ import subprocess
 import time
 
 import psutil
+from windows_release import start_release
 
 root = Path(__file__).resolve().parents[1]
 exe = root / 'desktop/src-tauri/target/release/nova-desktop.exe'
@@ -64,7 +65,7 @@ def trial(number, stream):
             tick = clock()
             if not process and tick - start >= 4:
                 launched = clock()
-                process = psutil.Popen([str(exe)], cwd=root)
+                process = start_release([str(exe)], cwd=root)
                 owned.add(process)
             if process and closed is None:
                 if process.poll() is not None:

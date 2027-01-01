@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "test": "node protocol/types.mjs --check && node --experimental-strip-types protocol/test.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },

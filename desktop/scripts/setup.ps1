@@ -24,7 +24,7 @@ function Report([string]$name, [string]$detail, [bool]$ok) {
 function Get-DesktopSources([string]$directory) {
     foreach ($item in Get-ChildItem -LiteralPath $directory -Force) {
         if (-not $item.PSIsContainer) { $item }
-        elseif ($item.Name -notin @('node_modules','target','dist','gen','.cache')) {
+        elseif ($item.Name -notin @('node_modules','target','dist','gen','.cache','__pycache__')) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected linked source directory: $item" }
             Get-DesktopSources $item.FullName
         }

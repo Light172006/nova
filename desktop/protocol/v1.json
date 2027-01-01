@@ -1,0 +1,371 @@
+{
+  "common": {
+    "version": [
+      1
+    ],
+    "sessionId": "uuid",
+    "id": "uuid"
+  },
+  "kinds": {
+    "command": {},
+    "response": {
+      "requestId": "uuid",
+      "turnId?": "uuid"
+    },
+    "event": {
+      "sequence": "positive",
+      "utc": "utc"
+    }
+  },
+  "turn": [
+    "submit",
+    "turn.cancel",
+    "approval.decide",
+    "approval.page",
+    "phase.changed",
+    "reply.delta",
+    "reply.final",
+    "approval.required",
+    "turn.ended"
+  ],
+  "command": {
+    "submit": {
+      "text": "input",
+      "mode": [
+        "auto",
+        "chat"
+      ],
+      "origin": [
+        "desktop"
+      ]
+    },
+    "capture.start": {
+      "captureId": "uuid"
+    },
+    "capture.stop": {
+      "captureId": "uuid"
+    },
+    "turn.cancel": {},
+    "approval.decide": {
+      "approvalId": "id",
+      "revision": "id",
+      "decision": "decision"
+    },
+    "approval.page": {
+      "approvalId": "id",
+      "revision": "id",
+      "page": "index"
+    },
+    "snapshot": {
+      "refresh": "bool"
+    },
+    "settings.read": {},
+    "settings.validate": "change",
+    "settings.apply": "change",
+    "model.change": {
+      "model": "label",
+      "revision": "id"
+    },
+    "history.period": "period",
+    "speech.stop": {},
+    "shutdown": {}
+  },
+  "response": {
+    "accepted": {
+      "accepted": [
+        true
+      ],
+      "code": [
+        "ok"
+      ],
+      "message": [
+        "Accepted"
+      ],
+      "retryable": [
+        false
+      ]
+    },
+    "rejected": {
+      "accepted": [
+        false
+      ],
+      "code": [
+        "busy",
+        "stale",
+        "duplicate",
+        "unsupported",
+        "invalid_origin",
+        "not_ready",
+        "incomplete",
+        "expired"
+      ],
+      "message": [
+        "Request refused"
+      ],
+      "retryable": "bool"
+    }
+  },
+  "event": {
+    "phase.changed": {
+      "phase": "phase",
+      "stage": [
+        "routing",
+        "generation",
+        "review",
+        "execution",
+        "stopping",
+        "research",
+        "recall",
+        "transcription",
+        "playback"
+      ],
+      "canCancel": "bool",
+      "progress?": "ratio"
+    },
+    "reply.delta": {
+      "index": "index",
+      "text": "chunk"
+    },
+    "reply.final": "answer",
+    "approval.required": {
+      "approvalId": "id",
+      "revision": "id",
+      "category": [
+        "automation",
+        "coding",
+        "profile",
+        "outbound"
+      ],
+      "preview": "chunk",
+      "page": "index",
+      "pages": "positive",
+      "expires": "utc",
+      "choices": {
+        "items": "decision",
+        "max": 3,
+        "min": 1
+      }
+    },
+    "turn.ended": {
+      "outcome": "outcome",
+      "reason?": [
+        "partial",
+        "dispatched",
+        "interrupted",
+        "internal"
+      ]
+    },
+    "settings.snapshot": "settings",
+    "settings.applied": "settings",
+    "history.period": {
+      "query": "period",
+      "start": "utc",
+      "end": "utc",
+      "total": "index",
+      "groups": {
+        "items": {
+          "action": "label",
+          "count": "index"
+        },
+        "max": 128
+      },
+      "rows": {
+        "items": {
+          "utc": "utc",
+          "action": "label",
+          "outcome": "label"
+        },
+        "max": 100
+      },
+      "coverage": [
+        "full",
+        "partial",
+        "none"
+      ],
+      "nextPage?": "index"
+    },
+    "metrics.sample": {
+      "ageMs": "index",
+      "placement": [
+        "gpu",
+        "cpu",
+        "mixed",
+        "unknown"
+      ],
+      "samples": {
+        "items": {
+          "metric": [
+            "cpu",
+            "gpu",
+            "vram",
+            "ram",
+            "ttft",
+            "speed"
+          ],
+          "value": "index",
+          "unit": [
+            "percent",
+            "MiB",
+            "ms",
+            "tokens/s"
+          ]
+        },
+        "max": 6
+      }
+    },
+    "audio.level": {
+      "ageMs": "index",
+      "level": "ratio"
+    },
+    "runtime.snapshot": {
+      "phase": "phase",
+      "capabilities": {
+        "items": [
+          "submit",
+          "snapshot",
+          "turn.cancel",
+          "shutdown",
+          "approval.decide",
+          "approval.page"
+        ],
+        "max": 6
+      },
+      "activeTurn?": "uuid",
+      "nextChunk?": "index",
+      "visible?": "answer",
+      "revision": "id",
+      "lastSequence": "positive",
+      "error?": "fault",
+      "lastTurn?": {
+        "turnId": "uuid",
+        "outcome": "outcome"
+      }
+    },
+    "runtime.fault": "fault"
+  },
+  "types": {
+    "phase": [
+      "booting",
+      "idle",
+      "listening",
+      "thinking",
+      "speaking",
+      "executing",
+      "awaiting_confirmation",
+      "error",
+      "reloading",
+      "shutting_down"
+    ],
+    "outcome": [
+      "completed",
+      "failed",
+      "cancelled",
+      "unknown"
+    ],
+    "decision": [
+      "approve",
+      "deny",
+      "cancel"
+    ],
+    "fault": {
+      "code": [
+        "worker",
+        "timeout",
+        "unavailable",
+        "protocol"
+      ],
+      "recoverable": "bool"
+    },
+    "answer": {
+      "status": [
+        "success",
+        "partial",
+        "error"
+      ],
+      "result": "text",
+      "needs_followup": "bool"
+    },
+    "change": {
+      "revision": "id",
+      "values": "values"
+    },
+    "values": {
+      "memory_enabled?": "bool",
+      "allow_web?": "bool",
+      "allow_cloud?": "bool",
+      "local_model?": "label"
+    },
+    "settings": {
+      "revision": "id",
+      "values": "values",
+      "sources": {
+        "items": {
+          "path": "path",
+          "source": [
+            "default",
+            "config",
+            "environment"
+          ]
+        },
+        "max": 4
+      },
+      "changed": {
+        "items": "path",
+        "max": 4
+      },
+      "issues": {
+        "items": {
+          "path": "path",
+          "code": [
+            "invalid",
+            "conflict",
+            "unavailable"
+          ]
+        },
+        "max": 16
+      },
+      "pendingModelChange": "bool"
+    },
+    "path": [
+      "memory_enabled",
+      "allow_web",
+      "allow_cloud",
+      "local_model"
+    ],
+    "period": {
+      "tier": [
+        "day",
+        "week",
+        "month"
+      ],
+      "anchor": "date",
+      "page": "index",
+      "size": "size"
+    }
+  },
+  "limits": {
+    "input": 16384,
+    "label": 128,
+    "chunk": 16384,
+    "text": 131072,
+    "id": 96
+  },
+  "numbers": {
+    "index": [
+      0,
+      9007199254740991
+    ],
+    "positive": [
+      1,
+      9007199254740991
+    ],
+    "size": [
+      1,
+      100
+    ],
+    "ratio": [
+      0,
+      1
+    ]
+  }
+}

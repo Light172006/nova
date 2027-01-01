@@ -23,11 +23,13 @@ use windows_sys::Win32::{
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            GetSecurityInfo, SE_KERNEL_OBJECT,
+            GetSecurityInfo, SetSecurityInfo, SE_KERNEL_OBJECT,
         },
-        GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation, TokenUser,
-        ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+        GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetTokenInformation,
+        SetTokenInformation, TokenDefaultDacl, TokenUser, ACL, DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL,
+        TOKEN_QUERY, TOKEN_USER,
     },
     System::{
         Memory::{
@@ -36,9 +38,9 @@ use windows_sys::Win32::{
         },
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
-            QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-            PROCESS_SYNCHRONIZE,
+            CreateMutexW, GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, OpenProcess,
+            OpenProcessToken, QueryFullProcessImageNameW, WaitForSingleObject,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         },
     },
     UI::WindowsAndMessaging::{
@@ -80,6 +82,7 @@ pub struct Guard {
 pub enum Outcome {
     Primary(Guard),
     Activated,
+    Relaunched,
 }
 
 unsafe fn sid_string(sid: PSID) -> Result<String, String> {
@@ -141,10 +144,30 @@ unsafe fn descriptor(sid: &str, mask: &str) -> Result<LocalAllocation, String> {
     Ok(LocalAllocation(sd.cast()))
 }
 
+unsafe fn dacl(sd: PSECURITY_DESCRIPTOR) -> Result<*mut ACL, String> {
+    let (mut present, mut defaulted, mut acl) = (0, 0, ptr::null_mut());
+    if GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) == 0
+        || present == 0
+        || acl.is_null()
+    {
+        return Err("Cannot read required access policy".into());
+    }
+    Ok(acl)
+}
+
 unsafe fn verify_object(
     handle: HANDLE,
     expected: PSECURITY_DESCRIPTOR,
     sid: &str,
+) -> Result<(), String> {
+    verify_access(handle, expected, sid, true)
+}
+
+unsafe fn verify_access(
+    handle: HANDLE,
+    expected: PSECURITY_DESCRIPTOR,
+    sid: &str,
+    require_protected: bool,
 ) -> Result<(), String> {
     let mut owner: PSID = ptr::null_mut();
     let mut actual_acl: *mut ACL = ptr::null_mut();
@@ -168,32 +191,168 @@ unsafe fn verify_object(
     if owner.is_null() || sid_string(owner)? != sid || actual_acl.is_null() {
         return Err("Instance object has an unexpected owner or access policy".into());
     }
-    let mut present = 0;
-    let mut defaulted = 0;
-    let mut expected_acl: *mut ACL = ptr::null_mut();
-    if GetSecurityDescriptorDacl(expected, &mut present, &mut expected_acl, &mut defaulted) == 0
-        || present == 0
-        || expected_acl.is_null()
-    {
-        return Err("Cannot read expected instance access policy".into());
-    }
+    let expected_acl = dacl(expected)?;
     let mut control = 0;
     let mut revision = 0;
     if GetSecurityDescriptorControl(actual_sd, &mut control, &mut revision) == 0
-        || control & SE_DACL_PROTECTED == 0
+        || (require_protected && control & SE_DACL_PROTECTED == 0)
     {
         return Err("Instance access policy is not protected".into());
     }
-    let actual_len = (*actual_acl).AclSize as usize;
-    let expected_len = (*expected_acl).AclSize as usize;
-    if actual_len != expected_len
-        || std::slice::from_raw_parts(actual_acl.cast::<u8>(), actual_len)
-            != std::slice::from_raw_parts(expected_acl.cast::<u8>(), expected_len)
-    {
+    if !matching_acl(actual_acl, expected_acl) {
         return Err("Instance object has an unexpected access policy".into());
     }
     drop(allocation);
     Ok(())
+}
+
+unsafe fn matching_acl(actual: *mut ACL, expected: *mut ACL) -> bool {
+    !actual.is_null()
+        && std::slice::from_raw_parts(actual.cast::<u8>(), (*actual).AclSize as usize)
+            == std::slice::from_raw_parts(expected.cast::<u8>(), (*expected).AclSize as usize)
+}
+
+// PROCESS_ALL_ACCESS and THREAD_ALL_ACCESS have the same mask on the target.
+// Keep the descriptor alive through creation and check both returned handles
+// before allowing the suspended child to run.
+pub(crate) struct ProcessSecurity {
+    sd: LocalAllocation,
+    sid: String,
+}
+
+impl ProcessSecurity {
+    pub(crate) fn current() -> Result<Self, String> {
+        unsafe {
+            let sid = process_sid(GetCurrentProcess())?;
+            let sd = descriptor(&sid, "0x001fffff")?;
+            Ok(Self { sd, sid })
+        }
+    }
+
+    pub(crate) fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.sd.0,
+            bInheritHandle: 0,
+        }
+    }
+
+    pub(crate) unsafe fn verify(&self, handle: HANDLE) -> Result<(), String> {
+        verify_object(handle, self.sd.0, &self.sid)
+    }
+
+    // The loader can create threads before main, and tightening a DACL does
+    // not revoke handles opened earlier. A broadly created process is only
+    // a bootstrapper. It never owns the instance, job, WebView or IPC.
+    unsafe fn start_private(&self) -> Result<bool, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::Threading::{
+            CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
+        };
+        let private = [GetCurrentProcess(), GetCurrentThread()]
+            .into_iter()
+            .all(|h| verify_access(h, self.sd.0, &self.sid, false).is_ok());
+        let private_defaults = self.protect_host()?;
+        if private && private_defaults {
+            return Ok(false);
+        }
+        // The marker can only prevent recursion. It never grants trust.
+        if std::env::args_os().any(|a| a == "--private-start") {
+            return Err("Windows did not apply private startup permissions".into());
+        }
+        let exe = std::env::current_exe().map_err(|_| "Cannot locate NOVA executable")?;
+        let path: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut command = wide(if std::env::args_os().any(|a| a == "--owned-smoke") {
+            "nova-desktop.exe --private-start --owned-smoke"
+        } else {
+            "nova-desktop.exe --private-start"
+        });
+        let mut startup: STARTUPINFOW = mem::zeroed();
+        startup.cb = mem::size_of_val(&startup) as u32;
+        let mut process: PROCESS_INFORMATION = mem::zeroed();
+        let attrs = self.attributes();
+        if CreateProcessW(
+            path.as_ptr(),
+            command.as_mut_ptr(),
+            &attrs,
+            &attrs,
+            0,
+            0,
+            ptr::null(),
+            ptr::null(),
+            &startup,
+            &mut process,
+        ) == 0
+        {
+            return Err(error("Cannot start private NOVA process"));
+        }
+        let _process = OwnedHandle(process.hProcess);
+        let _thread = OwnedHandle(process.hThread);
+        Ok(true)
+    }
+
+    unsafe fn protect_host(&self) -> Result<bool, String> {
+        // Limit defaults on this process token only. This also covers new
+        // threads and the interpreter started by a Windows venv redirector.
+        // Generic rights are mapped separately for each object type.
+        let defaults = descriptor(&self.sid, "GA")?;
+        let policy = TOKEN_DEFAULT_DACL {
+            DefaultDacl: dacl(defaults.0)?,
+        };
+        let mut token = ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_ADJUST_DEFAULT,
+            &mut token,
+        ) == 0
+        {
+            return Err(error("Cannot access host token defaults"));
+        }
+        let token = OwnedHandle(token);
+        // Check the incoming defaults as well, since the loader may already
+        // have used them for threads other than the initial one.
+        let mut bytes = 0;
+        GetTokenInformation(token.0, TokenDefaultDacl, ptr::null_mut(), 0, &mut bytes);
+        let mut previous = vec![0usize; (bytes as usize).div_ceil(mem::size_of::<usize>())];
+        if previous.is_empty()
+            || GetTokenInformation(
+                token.0,
+                TokenDefaultDacl,
+                previous.as_mut_ptr().cast(),
+                bytes,
+                &mut bytes,
+            ) == 0
+        {
+            return Err(error("Cannot inspect host token defaults"));
+        }
+        let incoming = (*previous.as_ptr().cast::<TOKEN_DEFAULT_DACL>()).DefaultDacl;
+        let private = matching_acl(incoming, policy.DefaultDacl);
+        if SetTokenInformation(
+            token.0,
+            TokenDefaultDacl,
+            ptr::from_ref(&policy).cast(),
+            mem::size_of_val(&policy) as u32,
+        ) == 0
+        {
+            return Err(error("Cannot restrict host token defaults"));
+        }
+        for handle in [GetCurrentProcess(), GetCurrentThread()] {
+            let rc = SetSecurityInfo(
+                handle,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                dacl(self.sd.0)?,
+                ptr::null(),
+            );
+            if rc != 0 {
+                return Err(format!("Cannot restrict host access (Windows error {rc})"));
+            }
+            self.verify(handle)?;
+        }
+        Ok(private)
+    }
 }
 
 unsafe fn create_marker(
@@ -424,7 +583,11 @@ unsafe fn activate(sid: &str, pid: u32) -> Result<(), String> {
 
 pub fn acquire() -> Result<Outcome, String> {
     unsafe {
-        let sid = process_sid(GetCurrentProcess())?;
+        let policy = ProcessSecurity::current()?;
+        if policy.start_private()? {
+            return Ok(Outcome::Relaunched);
+        }
+        let sid = policy.sid;
         let sd = descriptor(&sid, "0x001f0001")?;
         let local_sd = descriptor(&sid, "0x000f001f")?;
         let global_name = format!("Global\\NOVA.Desktop.Instance.{sid}");
@@ -453,6 +616,64 @@ pub fn acquire() -> Result<Outcome, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protects_host_and_future_thread_defaults() {
+        // Isolate the token change from the parallel test runner.
+        const CHILD: &str = "NOVA_TEST_PRIVATE_TOKEN";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "instance_windows::tests::protects_host_and_future_thread_defaults",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        unsafe {
+            let policy = ProcessSecurity::current().unwrap();
+            policy.protect_host().unwrap();
+            let unexpected = descriptor(&policy.sid, "0x001f0001").unwrap();
+            assert!(verify_object(GetCurrentProcess(), unexpected.0, &policy.sid).is_err());
+            thread::spawn(|| {
+                // New threads use the token ACL without an explicit protected flag.
+                let expected = ProcessSecurity::current().unwrap();
+                verify_access(GetCurrentThread(), expected.sd.0, &expected.sid, false).unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn anonymous_token_cannot_open_owner_objects() {
+        use windows_sys::Win32::{
+            Security::{ImpersonateAnonymousToken, RevertToSelf},
+            System::Threading::{GetCurrentThread, OpenMutexW},
+        };
+        unsafe {
+            let sid = process_sid(GetCurrentProcess()).unwrap();
+            let name = format!("Local\\NOVA.Test.Anonymous.{}", GetCurrentProcessId());
+            let local = format!("{name}.Owner");
+            let sd = descriptor(&sid, "0x001f0001").unwrap();
+            let map_sd = descriptor(&sid, "0x000f001f").unwrap();
+            let (_marker, exists) = create_marker(&name, sd.0.cast(), &sid).unwrap();
+            assert!(!exists);
+            let _owner = create_local(&local, map_sd.0.cast(), &sid).unwrap();
+            let (name, local) = (wide(&name), wide(&local));
+            assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0);
+            let mutex = OpenMutexW(1, 0, name.as_ptr());
+            let first = GetLastError();
+            let mapping = OpenFileMappingW(FILE_MAP_READ, 0, local.as_ptr());
+            let second = GetLastError();
+            assert_ne!(RevertToSelf(), 0);
+            assert!(mutex.is_null() && mapping.is_null());
+            assert_eq!((first, second), (5, 5));
+        }
+    }
 
     #[test]
     fn refuses_different_or_unavailable_session_and_zero_pid() {

@@ -4,6 +4,7 @@ Requires psutil. --wait arms for up to 15 minutes. Disconnect manually.
 Results go under evaluation/results. No adapter or firewall settings are changed.
 """
 import argparse
+import base64
 import ctypes as c
 import hashlib
 import ipaddress
@@ -11,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess as sp
 import threading
 import time
@@ -89,14 +91,42 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $w = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]{handle})
 $items = $w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
 $names = @($items | Where-Object {{ !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 }} | ForEach-Object {{ $_.Current.Name }})
-($names -contains 'NOVA is starting') -and ($names -contains 'The desktop shell is ready. Assistant features are not connected yet.') -and ($names -like 'Local window*Chat controls unavailable').Count -gt 0
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $names)))
 """)
-    require(result == 'True', 'Expected visible UI Automation text missing')
-    log(visible_heading_description_status=True)
+    names = json.loads(base64.b64decode(result))
+    visible_text = ' '.join(' '.join(names).split())
+    return ('NOVA is starting' in names
+            and 'The desktop shell is ready. Assistant features are not connected yet.' in names
+            and 'Local window · Local worker ready · Chat controls unavailable' in visible_text), names
+
+
+def await_content(handle):
+    deadline = CLOCK() + 45
+    while True:
+        ready, names = check_content(handle)
+        if ready:
+            log(visible_heading_description_status=True)
+            return
+        require(CLOCK() < deadline, f'Expected visible UI Automation text missing. Observed {names!r}')
+        time.sleep(.2)
+
+
+def owner_pid():
+    return int(powershell(r"""
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$record = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\NOVA.Desktop.Owner.$sid", 'Read')
+try {
+    $view = $record.CreateViewAccessor(0, 4, 'Read')
+    try { $view.ReadInt32(0) } finally { $view.Dispose() }
+} finally { $record.Dispose() }
+"""))
 
 
 def launch():
     env = dict(os.environ)
+    ollama = env.get('NOVA_OLLAMA_EXE') or shutil.which('ollama.exe')
+    require(ollama, 'Ollama is required for the cached worker readiness check')
+    env['NOVA_OLLAMA_EXE'] = str(Path(ollama).resolve())
     env['PATH'] = os.path.expandvars(r'%SystemRoot%\System32;%SystemRoot%\System32\WindowsPowerShell\v1.0')
     return psutil.Popen(['cmd.exe', '/d', '/c', 'call', str(ROOT / 'setup.bat')],
                         cwd=ROOT.parent, env=env, creationflags=sp.CREATE_NO_WINDOW)
@@ -111,6 +141,7 @@ def window(pid):
 
 def trial(index, offline):
     require(not any(p.name() == EXE.name for p in psutil.process_iter()), 'Existing NOVA')
+    cache = ROOT / 'desktop/.cache'
     tracked, names, errors = set(), {}, []
     stop = threading.Event()
     first = launch()
@@ -155,11 +186,20 @@ def trial(index, offline):
         require(handle, 'No NOVA window')
         held = c.c_void_p(kernel.OpenProcess(0x101000, 0, primary.pid))
         require(held, 'Cannot hold process for exit check')
-        time.sleep(2)
-        check_content(handle)
+        require(owner_pid() == primary.pid, 'Window PID differs from the protected owner record')
+        await_content(handle)
+        status = json.loads((cache / 'owned-status.json').read_text())
+        require(status['state'] == 'ready', 'Owned service is not ready')
+        owned = {int(pid) for pid in (cache / 'owned-pids.txt').read_text().splitlines()}
+        require({status['worker_pid'], status['server_pid']} <= owned, 'Owned worker or server missing from job')
+        tracked.update(psutil.Process(pid) for pid in owned)
+        ollama_before = {p.pid for p in psutil.process_iter(['name']) if p.info['name'] == 'ollama.exe'}
+        require(status['server_pid'] in ollama_before, 'Owned Ollama process missing')
         h = c.c_void_p(handle)
         USER.ShowWindow(h, 6)
-        time.sleep(.4)
+        deadline = CLOCK() + 3
+        while not USER.IsIconic(h) and CLOCK() < deadline:
+            time.sleep(.05)
         require(USER.IsIconic(h), 'Minimize failed')
         second = launch()
         tracked.add(second)
@@ -171,8 +211,13 @@ def trial(index, offline):
             time.sleep(.1)
         else:
             raise RuntimeError('Duplicate did not restore and focus the original')
-        log(trial=index, primary=primary.pid, duplicate_restored=True)
-        check_content(handle)
+        require(owner_pid() == primary.pid, 'Duplicate changed the protected owner')
+        require(json.loads((cache / 'owned-status.json').read_text()) == status, 'Duplicate changed the service')
+        require({p.pid for p in psutil.process_iter(['name']) if p.info['name'] == 'ollama.exe'} == ollama_before,
+                'Duplicate changed the Ollama process set')
+        log(trial=index, primary=primary.pid, hwnd=handle, worker=status['worker_pid'],
+            server=status['server_pid'], port=status['port'], duplicate_restored=True)
+        await_content(handle)
         require(not USER.IsHungAppWindow(h), 'Window unresponsive')
     finally:
         if primary and primary.is_running() and window(primary.pid) == handle and handle:
@@ -192,8 +237,13 @@ def trial(index, offline):
     require(not errors and not alive, 'Incomplete process coverage or cleanup')
     require(exit_code.value == 0, 'Abnormal host exit')
     require('msedgewebview2.exe' in names.values(), 'Missing browser observations')
-    require(not any(n.lower().startswith(('node', 'python', 'vite', 'npm', 'cargo'))
-                    for n in names.values()), 'Unexpected worker or build tool')
+    require(not any(n.lower().startswith(('node', 'vite', 'npm', 'cargo'))
+                    for n in names.values()), 'Unexpected build tool')
+    cleanup = json.loads((cache / 'owned-cleanup.json').read_text())
+    require(cleanup == {'unloaded': True, 'job_empty': True}, f'Owned service cleanup failed: {cleanup}')
+    require(not any(row.status == psutil.CONN_LISTEN and row.laddr.port == status['port']
+                    for row in psutil.net_connections('tcp4')), 'Owned listener survived shutdown')
+    log(**cleanup, listener=False)
 
 
 def main():

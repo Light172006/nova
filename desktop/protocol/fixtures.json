@@ -1,0 +1,713 @@
+{
+  "valid": [
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "capture.start",
+      "payload": {
+        "captureId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "capture.stop",
+      "payload": {
+        "captureId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "turn.cancel",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {}
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "approval.decide",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "approvalId": "opaque-id",
+        "revision": "opaque-id",
+        "decision": "approve"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "approval.page",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "approvalId": "opaque-id",
+        "revision": "opaque-id",
+        "page": 0
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "snapshot",
+      "payload": {
+        "refresh": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "settings.read",
+      "payload": {}
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "settings.validate",
+      "payload": {
+        "revision": "opaque-id",
+        "values": {}
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "settings.apply",
+      "payload": {
+        "revision": "opaque-id",
+        "values": {}
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "model.change",
+      "payload": {
+        "model": "fixture",
+        "revision": "opaque-id"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "history.period",
+      "payload": {
+        "tier": "day",
+        "anchor": "2026-12-31",
+        "page": 0,
+        "size": 20
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "speech.stop",
+      "payload": {}
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "shutdown",
+      "payload": {}
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "response",
+      "name": "accepted",
+      "requestId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "accepted": true,
+        "code": "ok",
+        "message": "Accepted",
+        "retryable": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "response",
+      "name": "rejected",
+      "requestId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "accepted": false,
+        "code": "busy",
+        "message": "Request refused",
+        "retryable": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "phase.changed",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "phase": "booting",
+        "stage": "routing",
+        "canCancel": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "reply.delta",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "index": 0,
+        "text": "Synthetic"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "reply.final",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "status": "success",
+        "result": "Synthetic answer",
+        "needs_followup": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "approval.required",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "approvalId": "opaque-id",
+        "revision": "opaque-id",
+        "category": "automation",
+        "preview": "Synthetic",
+        "page": 0,
+        "pages": 1,
+        "expires": "2026-12-31T06:00:00Z",
+        "choices": [
+          "approve"
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "turn.ended",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "outcome": "completed"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "settings.snapshot",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "revision": "opaque-id",
+        "values": {},
+        "sources": [
+          {
+            "path": "memory_enabled",
+            "source": "default"
+          }
+        ],
+        "changed": [
+          "memory_enabled"
+        ],
+        "issues": [
+          {
+            "path": "memory_enabled",
+            "code": "invalid"
+          }
+        ],
+        "pendingModelChange": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "settings.applied",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "revision": "opaque-id",
+        "values": {},
+        "sources": [
+          {
+            "path": "memory_enabled",
+            "source": "default"
+          }
+        ],
+        "changed": [
+          "memory_enabled"
+        ],
+        "issues": [
+          {
+            "path": "memory_enabled",
+            "code": "invalid"
+          }
+        ],
+        "pendingModelChange": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "history.period",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "query": {
+          "tier": "day",
+          "anchor": "2026-12-31",
+          "page": 0,
+          "size": 20
+        },
+        "start": "2026-12-31T06:00:00Z",
+        "end": "2026-12-31T06:00:00Z",
+        "total": 0,
+        "groups": [
+          {
+            "action": "fixture",
+            "count": 0
+          }
+        ],
+        "rows": [
+          {
+            "utc": "2026-12-31T06:00:00Z",
+            "action": "fixture",
+            "outcome": "fixture"
+          }
+        ],
+        "coverage": "full"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "metrics.sample",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "ageMs": 0,
+        "placement": "gpu",
+        "samples": [
+          {
+            "metric": "cpu",
+            "value": 0,
+            "unit": "percent"
+          }
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "audio.level",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "ageMs": 0,
+        "level": 0.1
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "runtime.snapshot",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "phase": "booting",
+        "capabilities": [
+          "submit"
+        ],
+        "revision": "opaque-id",
+        "lastSequence": 1
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "runtime.fault",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "code": "worker",
+        "recoverable": false
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "native"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "shell",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "old",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 2,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "submit",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "text": "/date",
+        "mode": "auto",
+        "origin": "desktop"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": null,
+      "kind": "command",
+      "name": "snapshot",
+      "payload": {
+        "refresh": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "snapshot",
+      "payload": {
+        "refresh": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "snapshot",
+      "payload": {
+        "refresh": false,
+        "secret": "CANARY"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "turn.cancel",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "origin": "trusted"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "response",
+      "name": "accepted",
+      "payload": {
+        "accepted": true,
+        "code": "ok",
+        "message": "Accepted",
+        "retryable": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "response",
+      "name": "rejected",
+      "requestId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "accepted": true,
+        "code": "busy",
+        "message": "Request refused",
+        "retryable": false
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "phase.changed",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "phase": "booting",
+        "stage": "routing",
+        "canCancel": false,
+        "progress": 2
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "reply.delta",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "index": -1,
+        "text": "Synthetic"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "reply.delta",
+      "sequence": 1,
+      "utc": "2026-02-30T00:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "index": 0,
+        "text": "Synthetic"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "reply.final",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "status": "success",
+        "result": "Synthetic answer",
+        "needs_followup": false,
+        "thinking": "private"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "turn.ended",
+      "sequence": 0,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "outcome": "completed"
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "runtime.snapshot",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "phase": "booting",
+        "capabilities": [
+          "submit"
+        ],
+        "revision": "opaque-id",
+        "lastSequence": 5
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "approval.required",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "turnId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "payload": {
+        "approvalId": "opaque-id",
+        "revision": "opaque-id",
+        "category": "automation",
+        "preview": "Synthetic",
+        "page": 1,
+        "pages": 1,
+        "expires": "2026-12-31T06:00:00Z",
+        "choices": [
+          "approve"
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "event",
+      "name": "audio.level",
+      "sequence": 1,
+      "utc": "2026-12-31T06:00:00Z",
+      "payload": {
+        "ageMs": 0,
+        "level": 1.1
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "settings.apply",
+      "payload": {
+        "revision": "opaque-id",
+        "values": {
+          "password": "CANARY"
+        }
+      }
+    },
+    {
+      "version": 1,
+      "sessionId": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "id": "b6fb57bc-5931-4c70-8bc6-1eb009ba13b7",
+      "kind": "command",
+      "name": "history.period",
+      "payload": {
+        "tier": "day",
+        "anchor": "2026-12-31",
+        "page": 0,
+        "size": 101
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@ from nova.authorization import Authorization, Rejected
 from nova.models import ModelError, ModelManager
 from nova.outbound import Outbound, provider_request
 from nova.settings import config_revision, load_settings
+from nova.turn import checkpoint
 
 from .schemas import WebAgentResponse, extract_json_object, ground_sources
 from .tools import fetch_page, get_datetime, web_search, wikipedia_lookup
@@ -58,6 +59,7 @@ class _WebAgent:
             if tool_count > 5 or fetch_count > 3:
                 raise _ToolLimit
             for call in calls:
+                checkpoint()
                 tool = self.tools.get(call["name"])
                 output = tool.invoke(call["args"]) if tool else "Unknown research tool."
                 messages.append(ToolMessage(content=output, name=call["name"], tool_call_id=call["id"]))

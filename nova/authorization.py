@@ -11,6 +11,8 @@ from threading import Lock
 from time import monotonic
 from typing import Literal
 
+from .turn import current
+
 APPROVAL_SECONDS = 120
 
 Outcome = Literal[
@@ -228,6 +230,11 @@ class Authorization:
             self._record(pending.review.preview, outcome)
 
     def _record(self, preview: Preview, outcome: Outcome) -> None:
+        if turn := current.get():
+            if outcome == "dispatch attempted":
+                turn.disclosed = True
+            elif outcome in ("executed", "partially completed", "outcome unknown", "cancelled after dispatch"):
+                turn.effect = outcome
         self._audit(preview.capability, preview.action, outcome)
 
     def begin_turn(self) -> int:
@@ -253,8 +260,13 @@ class Authorization:
             self._closed = True
             self._discard("invalidated")
 
+    @staticmethod
+    def _interrupted() -> bool:
+        active = current.get()
+        return active is not None and active.stopped.is_set()
+
     def _check_turn(self, turn_id: int, revision: Revision) -> None:
-        if self._closed or turn_id != self._turn:
+        if self._closed or turn_id != self._turn or self._interrupted():
             raise _ReviewStopped("cancelled", "Operation cancelled.")
         if self._revision() != revision:
             raise Rejected("Permissions or settings changed. Request a fresh preview.")
@@ -279,7 +291,7 @@ class Authorization:
             step.validate()
         operation.revalidate()
         with self._lock:
-            if self._closed or turn_id != self._turn or self._running is not None:
+            if self._closed or turn_id != self._turn or self._interrupted() or self._running is not None:
                 raise Rejected("This turn is no longer available for review. Start a new turn.")
             if self._revision() != revision:
                 raise Rejected("Permissions or settings changed. Request a fresh preview.")
@@ -320,7 +332,7 @@ class Authorization:
                 self._record(review.preview, result.outcome)
 
     def _check_active(self, pending: _Pending) -> None:
-        if self._closed or pending.review.turn_id != self._turn:
+        if self._closed or pending.review.turn_id != self._turn or self._interrupted():
             raise _ReviewStopped("cancelled", "Operation cancelled.")
         if self._clock() >= pending.review.expires_at:
             raise _ReviewStopped("expired", "Approval expired. Request a fresh preview.")
@@ -345,6 +357,7 @@ class Authorization:
                 if dispatched or not outbound:
                     raise Rejected("This request cannot be dispatched again.")
                 operation.revalidate()
+                self._check_active(pending)
                 self._record(review.preview, "dispatch attempted")
                 dispatched = True
 
@@ -410,7 +423,7 @@ class Authorization:
                 "invalidated", "The outbound executor did not claim dispatch.",
             )
         with self._lock:
-            if self._closed or review.turn_id != self._turn:
+            if self._closed or review.turn_id != self._turn or self._interrupted():
                 if dispatched:
                     return Result("cancelled after dispatch", "Cancelled after dispatch. The provider may have received the disclosure.")
                 return Result("cancelled before dispatch", "Disclosure cancelled before dispatch.")

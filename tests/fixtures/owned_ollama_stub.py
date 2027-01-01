@@ -47,7 +47,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/api/show":
+        if self.path == "/api/chat":
+            self.send(200, {"message": {"content": "Synthetic"}, "done": True})
+        elif self.path == "/api/embed":
+            self.send(200, {"embeddings": [[1.0]]})
+        elif self.path == "/api/show":
             self.send(200, {"details": {"family": "fixture"}})
         elif self.path == "/api/generate" and data.get("keep_alive") == 0:
             Handler.active = False

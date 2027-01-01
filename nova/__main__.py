@@ -6,12 +6,12 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
-from .authorization import Decision, Rejected
+from .authorization import Rejected
 from .chat import PERSONA, ChatSession
-from .console_review import DECISIONS, ConsoleReview, terminal_text
+from .console_review import ConsoleReview, terminal_text
 from .models import ModelManager
 from .orchestrator import DraftPreview, Orchestrator
-from .orchestrator import reply as message
+from .session import Origin, SessionController
 from .settings import DEFAULT_CONFIG, config_revision, load_settings
 from .voice_io import VoiceIO
 
@@ -58,6 +58,7 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
         session, progress=lambda status: print(f"Nova: {status}", flush=True),
         config_revision=current_config, review_disclosure=console.decide,
     )
+    controller = SessionController(runtime)
     speak = args.voice or (voice_default and not args.text)
     voice = VoiceIO(args.voice_model)
     if speak:
@@ -92,16 +93,11 @@ def main(persona: Path | None = PERSONA, *, voice_default: bool = False) -> None
                 if text.casefold() in {"exit", "quit", "/exit"}:
                     break
                 if text:
-                    decision = DECISIONS.get(text.casefold()) if not spoken else None
+                    origin = Origin.SPEECH if spoken else (
+                        Origin.TERMINAL if sys.stdin.isatty() else Origin.REDIRECTED
+                    )
                     approving_draft = text.casefold() == "/confirm" and isinstance(runtime.pending, DraftPreview)
-                    if review is not None and decision is not None:
-                        if sys.stdin.isatty():
-                            reply = runtime.decide_local(review, decision)
-                        else:
-                            runtime.cancel()
-                            reply = message("Use an interactive terminal to decide on this local action.", error=True)
-                    else:
-                        reply = runtime.respond(text)
+                    reply = controller.respond(text, origin, review=review)
                     label = {"success": "Nova", "partial": "Nova (partial)", "error": "Error"}
                     print(f"{label[reply.status]}:", terminal_text(reply.result), flush=True)
                     response_returned = True
